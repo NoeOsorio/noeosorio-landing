@@ -88,6 +88,14 @@ export const anchors = {
     let x = 0, z = 0
     nodes.forEach((n) => { if (n.kind === 'pod' && n.ns === k) { x += n.pos[0]; z += n.pos[2] } })
     const m = Math.hypot(x, z)
+    // SHOP sits right behind Ingress, so its name goes outward and up, clear of the lines that fan out from there.
+    if (name === 'shop') return { name, pos: [(x / m) * R * 1.3, 75, (z / m) * R * 1.3] }
     return { name, pos: [(x / m) * R * 1.22, 0, (z / m) * R * 1.22] }
   }),
+}
+
+// What each tie line ends on: the middle of the lit Ingress to payments-api segment, and the failing Pod.
+export const targets: { traffic: Vec3; failing: Vec3 } = {
+  traffic: [0, 1, 2].map((i) => (nodes[ingress].pos[i] + nodes[litService].pos[i]) / 2) as Vec3,
+  failing: nodes[failingPod].pos,
 }

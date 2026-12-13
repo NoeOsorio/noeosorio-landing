@@ -7,12 +7,20 @@ const pitch = card.pitch
 
 export const REPO = pitch.cta![1]
 
+// Pod and node names stay as they are in Kubernetes; only the labels are translated.
+export const POD = 'payments-api-7f9c4', NODE = 'worker-3'
+export interface CardCopy {
+  live: { eyebrow: string; title: string; route: string }
+  fail: { eyebrow: string; running: string; title: string; pod: string; restarts: string; node: string; restartsUnit: string }
+}
+
 export interface GalaxyCopy {
   head: string
   price: string
   note: string
   plat: string
   cta: string
+  card: CardCopy
   metaTitle: string
   metaDescription: string
 }
@@ -23,6 +31,10 @@ export const COPY: Record<Lang, GalaxyCopy> = {
     price: 'Código abierto', note: 'Gratis',
     plat: 'Para cualquier clúster de Kubernetes, en el navegador.',
     cta: 'Ver código',
+    card: {
+      live: { eyebrow: 'TRÁFICO EN VIVO', title: 'Sigue una petición hasta los Pods que la responden.', route: 'Internet → Balanceador → Ingress → payments-api' },
+      fail: { eyebrow: 'CRASHLOOPBACKOFF', running: 'RUNNING', title: 'Ve un Pod que falla en cuanto se rompe.', pod: 'Pod', restarts: 'Reinicios', node: 'Nodo', restartsUnit: 'reinicios' },
+    },
     metaTitle: 'Porter Galaxy: tu clúster de Kubernetes como una galaxia | Noé Osorio',
     metaDescription: 'Dibuja todo el clúster de Kubernetes en 3D y se actualiza en vivo. Dos vistas de un mismo grafo: cómo llega el tráfico y dónde corre cada Pod. Gratis, de código abierto.',
   },
@@ -31,6 +43,10 @@ export const COPY: Record<Lang, GalaxyCopy> = {
     price: pitch.price, note: pitch.note,
     plat: 'For any Kubernetes cluster, in the browser.',
     cta: pitch.cta![0],
+    card: {
+      live: { eyebrow: 'LIVE TRAFFIC', title: 'Follow a request to the Pods that answer it.', route: 'Internet → Load balancer → Ingress → payments-api' },
+      fail: { eyebrow: 'CRASHLOOPBACKOFF', running: 'RUNNING', title: 'Spot a failing Pod the moment it breaks.', pod: 'Pod', restarts: 'Restarts', node: 'Node', restartsUnit: 'restarts' },
+    },
     metaTitle: 'Porter Galaxy: your Kubernetes cluster as a living galaxy | Noé Osorio',
     metaDescription: `${card.text} ${pitch.price}, ${pitch.note.toLowerCase()}.`,
   },

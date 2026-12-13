@@ -5,7 +5,7 @@ import {
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
-import { nodes, lines, litPath, failingPod, PALETTE, R, anchors, type Vec3 } from './cluster'
+import { nodes, lines, litPath, failingPod, PALETTE, R, anchors, targets, type Vec3 } from './cluster'
 
 // Porter Galaxy drawn live: the app's own billboard discs and line segments over the fixed cluster in cluster.ts. Plain three, no
 // postprocessing: the soft light is an additive halo layer plus a few large "ring light" sprites. Draw calls: ring light, lines, lit path,
@@ -21,7 +21,9 @@ export interface Moment {
 export interface GalaxyScene {
   // Where the names sit (cluster units). The mount builds the names from this, so cluster.ts stays inside the lazy chunk.
   anchors: typeof anchors
-  resize(w: number, h: number): void
+  // The two things a card's tie line points at.
+  targets: typeof targets
+  resize(w: number, h: number, portrait?: boolean): void // portrait defaults to w < h; the mount passes its own layout query
   // Scroll progress 0..1 across the track: a small orbit angle and a gentle screen offset, never a zoom.
   setProgress(p: number): void
   setMoment(m: Partial<Moment>): void
@@ -170,7 +172,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
       let r = baseRad[i], o = baseOp[i]
       if (n.kind === 'pod') o *= 1 - 0.5 * m.dim
       if (i === failIdx) {
-        r *= 1 + 1.6 * m.fail - 0.8 * m.fail * m.recover
+        r *= 1 + 2.6 * m.fail - 1.3 * m.fail * m.recover
         o = 1
         c.set(PALETTE.pod.body); const g = { r: c.r, g: c.g, b: c.b }
         c.set(PALETTE.failing.body); body.col.set([g.r + (c.r - g.r) * red, g.g + (c.g - g.g) * red, g.b + (c.b - g.b) * red], i * 3)
@@ -191,16 +193,18 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   let W = 1, H = 1, portrait = opts.portrait, progress = 0
   const eye = new Vector3(), look = new Vector3(), tmp = new Vector3()
   function placeCamera() {
+    // Hero, then the two moments (galaxy to the left on desktop, a little up on the phone, so a card has room), then the closing.
+    const e1 = smooth(clamp((progress - 0.12) / 0.08)), f = smooth(clamp((progress - 0.42) / 0.08)), e2 = smooth(clamp((progress - 0.84) / 0.08))
     camera.fov = portrait ? 58 : 42
-    const k = portrait ? 1.15 : 1.08 // a little room at the sides for the names
+    const k = (portrait ? 0.98 : 1.08) * (1 + 0.1 * e2) // a little room at the sides for the names; a small pull back at the end
     const D = portrait ? [0, 600 * k, 1350 * k] : [0, 470 * k, 960 * k]
-    const a = -0.3 * progress
+    const a = (-0.18 * e1 - 0.12 * f) * (1 - e2)
     eye.set(D[0] * Math.cos(a) + D[2] * Math.sin(a), D[1], -D[0] * Math.sin(a) + D[2] * Math.cos(a))
     look.set(0, portrait ? 150 : 0, 0)
     camera.position.copy(eye); camera.lookAt(look)
     // The galaxy sits right of the words on desktop, centered under them on the phone.
-    if (portrait) camera.clearViewOffset()
-    else camera.setViewOffset(W, H, -W * 0.19 * (1 - 0.6 * smooth(clamp(progress / 0.3))), 0, W, H)
+    if (portrait) camera.setViewOffset(W, H, 0, H * 0.07 * e1 * (1 - e2), W, H)
+    else camera.setViewOffset(W, H, W * (-0.19 + 0.31 * e1) * (1 - e2), -H * 0.15 * e2, W, H)
     camera.aspect = W / H
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
@@ -235,9 +239,10 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
 
   const api: GalaxyScene = {
     anchors,
-    resize(w, h) {
+    targets,
+    resize(w, h, por) {
       W = Math.max(1, Math.round(w)); H = Math.max(1, Math.round(h))
-      portrait = W / H < 1
+      portrait = por ?? W / H < 1
       renderer.setSize(W, H, false)
       res.w = W; res.h = H
       ;[allLines.mat, lit.mat].forEach((mat) => mat.resolution.set(W, H))
