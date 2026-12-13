@@ -1,0 +1,273 @@
+import {
+  WebGLRenderer, Scene, PerspectiveCamera, Vector3, Color, PlaneGeometry, InstancedBufferGeometry, InstancedBufferAttribute,
+  ShaderMaterial, Mesh, AdditiveBlending, DynamicDrawUsage,
+} from 'three'
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
+import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
+import { nodes, lines, litPath, failingPod, PALETTE, R, anchors, type Vec3 } from './cluster'
+
+// Porter Galaxy drawn live: the app's own billboard discs and line segments over the fixed cluster in cluster.ts. Plain three, no
+// postprocessing: the soft light is an additive halo layer plus a few large "ring light" sprites. Draw calls: ring light, lines, lit path,
+// halo, bodies, traffic dots (6). The loop only runs between start() and stop(); the mount gates it with the page's visibility.
+
+export interface Moment {
+  lit: number // 0..1, brightness of the path Internet to the payments Pods (line and its dots)
+  fail: number // 0..1, the failing payments Pod turns red, larger and blinking
+  recover: number // 0..1, after fail: it settles back to green and keeps a little extra size
+  dim: number // 0..1, the other Pods step back while one fails
+}
+
+export interface GalaxyScene {
+  // Where the names sit (cluster units). The mount builds the names from this, so cluster.ts stays inside the lazy chunk.
+  anchors: typeof anchors
+  resize(w: number, h: number): void
+  // Scroll progress 0..1 across the track: a small orbit angle and a gentle screen offset, never a zoom.
+  setProgress(p: number): void
+  setMoment(m: Partial<Moment>): void
+  // A 3D anchor (cluster units) to CSS pixels inside the canvas. `visible` is false when it falls behind the camera.
+  project(anchor: Vec3): { x: number; y: number; visible: boolean }
+  start(): void
+  stop(): void
+  renderOnce(): void
+  dispose(): void
+}
+
+const VS = `attribute vec3 aOffset; attribute vec3 aColor; attribute float aRadius; attribute float aOpacity; attribute float aBlink;
+varying vec2 vUv; varying vec3 vColor; varying float vAlpha; uniform float uScale; uniform float uTime;
+void main(){
+  vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
+  mv.xy += position.xy * aRadius * 2.0 * uScale;
+  gl_Position = projectionMatrix * mv;
+  vUv = uv; vColor = aColor;
+  vAlpha = aOpacity * mix(1.0, 0.62 + 0.38 * sin(uTime * 7.0), aBlink);
+}`
+const BODY = `varying vec2 vUv; varying vec3 vColor; varying float vAlpha;
+void main(){ float d = length(vUv - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(vColor, vAlpha * smoothstep(1.0, 0.92, d));
+#include <colorspace_fragment>
+}`
+const GLOW = `uniform float uGlow; varying vec2 vUv; varying vec3 vColor; varying float vAlpha;
+void main(){ float d = length(vUv - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(vColor, vAlpha * uGlow * pow(1.0 - d, 1.6));
+#include <colorspace_fragment>
+}`
+
+const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x))
+const smooth = (x: number) => x * x * (3 - 2 * x)
+
+interface Layer { mesh: Mesh; geo: InstancedBufferGeometry; mat: ShaderMaterial; off: Float32Array; col: Float32Array; rad: Float32Array; op: Float32Array; blink: Float32Array }
+
+export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean; reduce: boolean }): GalaxyScene {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  // MSAA buffers cost memory on iOS; at density 2 the pixels already hide the edges.
+  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: dpr < 2, powerPreference: 'high-performance' })
+  renderer.setPixelRatio(dpr)
+  renderer.setClearColor(0x000000, 0)
+  const scene = new Scene()
+  const camera = new PerspectiveCamera(42, 1, 1, 5000)
+
+  const disposables: { dispose(): void }[] = []
+  const quad = new PlaneGeometry(1, 1)
+  disposables.push(quad)
+
+  // ---------- Billboard layers (one draw call each) ----------
+  function layer(n: number, glow: boolean, uScale: number, uGlow: number, additive: boolean, order: number): Layer {
+    const geo = new InstancedBufferGeometry()
+    geo.index = quad.index
+    geo.setAttribute('position', quad.getAttribute('position'))
+    geo.setAttribute('uv', quad.getAttribute('uv'))
+    const off = new Float32Array(n * 3), col = new Float32Array(n * 3), rad = new Float32Array(n), op = new Float32Array(n), blink = new Float32Array(n)
+    const attrs: [string, Float32Array, number][] = [['aOffset', off, 3], ['aColor', col, 3], ['aRadius', rad, 1], ['aOpacity', op, 1], ['aBlink', blink, 1]]
+    attrs.forEach(([name, arr, size]) => { const a = new InstancedBufferAttribute(arr, size); a.setUsage(DynamicDrawUsage); geo.setAttribute(name, a) })
+    geo.instanceCount = n
+    const mat = new ShaderMaterial({
+      vertexShader: VS, fragmentShader: glow ? GLOW : BODY,
+      uniforms: { uScale: { value: uScale }, uGlow: { value: uGlow }, uTime: { value: 0 } },
+      transparent: true, depthWrite: !glow && !additive, toneMapped: false,
+      ...(additive ? { blending: AdditiveBlending } : {}),
+    })
+    const mesh = new Mesh(geo, mat)
+    mesh.frustumCulled = false
+    mesh.renderOrder = order
+    scene.add(mesh)
+    disposables.push(geo, mat)
+    return { mesh, geo, mat, off, col, rad, op, blink }
+  }
+  const touch = (l: Layer) => { (['aColor', 'aRadius', 'aOpacity', 'aBlink', 'aOffset'] as const).forEach((k) => { l.geo.getAttribute(k).needsUpdate = true }) }
+
+  const N = nodes.length
+  const c = new Color()
+  const baseRad = nodes.map((n) => n.size)
+  const baseOp = nodes.map(() => 1)
+
+  // Halo first (additive, darker tone), body on top.
+  const halo = layer(N, true, 2.6, 1.0, true, 1)
+  const body = layer(N, false, 1, 1, false, 2)
+  nodes.forEach((n, i) => {
+    halo.off.set(n.pos, i * 3); body.off.set(n.pos, i * 3)
+    c.set(PALETTE[n.kind].halo); halo.col.set([c.r, c.g, c.b], i * 3)
+    c.set(PALETTE[n.kind].body); body.col.set([c.r, c.g, c.b], i * 3)
+    halo.rad[i] = body.rad[i] = n.size
+    halo.op[i] = body.op[i] = 1
+  })
+  touch(halo); touch(body)
+
+  // Ring light: a few very large soft sprites under each group, the haze the approved stills had. One draw call.
+  const ringSpots: { p: Vec3; r: number; a: number }[] = []
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2 + 0.05
+    ringSpots.push({ p: [Math.cos(a) * R * 1.03, -6, Math.sin(a) * R * 1.03], r: 62, a: 0.2 })
+  }
+  const ring = layer(ringSpots.length, true, 1, 1, true, 0)
+  c.set('#00cc66')
+  ringSpots.forEach((s, i) => { ring.off.set(s.p, i * 3); ring.col.set([c.r, c.g, c.b], i * 3); ring.rad[i] = s.r; ring.op[i] = s.a })
+  touch(ring)
+
+  // ---------- Lines ----------
+  const res = { w: 1, h: 1 }
+  function lineSet(list: { from: number; to: number; color: string; k: number }[], width: number, opacity: number) {
+    const pos = new Float32Array(list.length * 6), cols = new Float32Array(list.length * 6)
+    list.forEach((l, i) => {
+      pos.set([...nodes[l.from].pos, ...nodes[l.to].pos], i * 6)
+      c.set(l.color); cols.set([c.r * l.k, c.g * l.k, c.b * l.k, c.r * l.k, c.g * l.k, c.b * l.k], i * 6)
+    })
+    const geo = new LineSegmentsGeometry(); geo.setPositions(pos); geo.setColors(cols)
+    const mat = new LineMaterial({ linewidth: width, vertexColors: true, transparent: true, opacity, depthWrite: false, toneMapped: false })
+    const mesh = new LineSegments2(geo, mat)
+    mesh.frustumCulled = false
+    scene.add(mesh)
+    disposables.push(geo, mat)
+    return { mesh, mat }
+  }
+  // Inactive Ingress lines are darkened, not made transparent, as in the app.
+  const allLines = lineSet(lines.map((l) => ({ from: l.from, to: l.to, color: l.color, k: l.active ? 0.6 : 0.07 })), 1.5, 1)
+  allLines.mesh.renderOrder = 0
+  const lit = lineSet(litPath.map((i) => ({ from: lines[i].from, to: lines[i].to, color: '#00d4ff', k: 1 })), 3, 0)
+  lit.mesh.renderOrder = 0
+  lit.mesh.visible = false
+
+  // ---------- Traffic dots: small white discs moving along active lines toward the Pods ----------
+  type Dot = { line: number; phase: number; speed: number; lit: boolean }
+  const dots: Dot[] = []
+  let ds = 21
+  const dr = () => (ds = (ds * 1664525 + 1013904223) % 4294967296) / 4294967296
+  lines.forEach((l, i) => { if (l.active) dots.push({ line: i, phase: dr(), speed: 0.1 + dr() * 0.08, lit: false }) })
+  litPath.forEach((i) => { for (let k = 0; k < 3; k++) dots.push({ line: i, phase: k / 3 + dr() * 0.1, speed: 0.38, lit: true }) })
+  const dotLayer = layer(dots.length, false, 1, 1, false, 3)
+  dotLayer.mat.depthWrite = false
+  c.set('#ffffff')
+  dots.forEach((_, i) => { dotLayer.col.set([c.r, c.g, c.b], i * 3); dotLayer.rad[i] = 1.7 })
+  touch(dotLayer)
+
+  // ---------- Moment state ----------
+  const m: Moment = { lit: 0, fail: 0, recover: 0, dim: 0 }
+  let momentDirty = true
+  const failIdx = failingPod
+  function applyMoment() {
+    momentDirty = false
+    const red = m.fail * (1 - m.recover)
+    for (let i = 0; i < N; i++) {
+      const n = nodes[i]
+      let r = baseRad[i], o = baseOp[i]
+      if (n.kind === 'pod') o *= 1 - 0.5 * m.dim
+      if (i === failIdx) {
+        r *= 1 + 1.6 * m.fail - 0.8 * m.fail * m.recover
+        o = 1
+        c.set(PALETTE.pod.body); const g = { r: c.r, g: c.g, b: c.b }
+        c.set(PALETTE.failing.body); body.col.set([g.r + (c.r - g.r) * red, g.g + (c.g - g.g) * red, g.b + (c.b - g.b) * red], i * 3)
+        c.set(PALETTE.pod.halo); const h = { r: c.r, g: c.g, b: c.b }
+        c.set(PALETTE.failing.halo); halo.col.set([h.r + (c.r - h.r) * red, h.g + (c.g - h.g) * red, h.b + (c.b - h.b) * red], i * 3)
+        halo.op[i] = 1 + 1.2 * m.fail
+        halo.blink[i] = body.blink[i] = red > 0.5 ? 1 : 0
+      } else halo.op[i] = o
+      body.rad[i] = halo.rad[i] = r
+      body.op[i] = o
+    }
+    touch(halo); touch(body)
+    lit.mat.opacity = 0.8 * m.lit
+    lit.mesh.visible = m.lit > 0.01
+  }
+
+  // ---------- Camera: a fixed orbit, scroll only nudges the angle and the view offset ----------
+  let W = 1, H = 1, portrait = opts.portrait, progress = 0
+  const eye = new Vector3(), look = new Vector3(), tmp = new Vector3()
+  function placeCamera() {
+    camera.fov = portrait ? 58 : 42
+    const k = portrait ? 1.15 : 1.08 // a little room at the sides for the names
+    const D = portrait ? [0, 600 * k, 1350 * k] : [0, 470 * k, 960 * k]
+    const a = -0.3 * progress
+    eye.set(D[0] * Math.cos(a) + D[2] * Math.sin(a), D[1], -D[0] * Math.sin(a) + D[2] * Math.cos(a))
+    look.set(0, portrait ? 150 : 0, 0)
+    camera.position.copy(eye); camera.lookAt(look)
+    // The galaxy sits right of the words on desktop, centered under them on the phone.
+    if (portrait) camera.clearViewOffset()
+    else camera.setViewOffset(W, H, -W * 0.19 * (1 - 0.6 * smooth(clamp(progress / 0.3))), 0, W, H)
+    camera.aspect = W / H
+    camera.updateProjectionMatrix()
+    camera.updateMatrixWorld()
+  }
+
+  // ---------- Loop ----------
+  let raf = 0, running = false, last = 0, clock = 0
+  const dpos = (a: Vec3, b: Vec3, t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+  function draw(dt: number) {
+    clock += dt
+    halo.mat.uniforms.uTime.value = body.mat.uniforms.uTime.value = clock
+    if (momentDirty) applyMoment()
+    dots.forEach((d, i) => {
+      const l = lines[d.line], t = (d.phase + clock * d.speed) % 1
+      const p = dpos(nodes[l.from].pos, nodes[l.to].pos, t)
+      dotLayer.off.set(p, i * 3)
+      const fade = Math.sin(Math.PI * t)
+      dotLayer.op[i] = (d.lit ? 0.95 * m.lit : 0.7) * Math.sqrt(fade)
+    })
+    dotLayer.geo.getAttribute('aOffset').needsUpdate = true
+    dotLayer.geo.getAttribute('aOpacity').needsUpdate = true
+    renderer.render(scene, camera)
+  }
+  function loop(now: number) {
+    raf = 0
+    if (!running) return
+    const dt = Math.min(0.05, (now - last) / 1000)
+    last = now
+    draw(dt)
+    raf = requestAnimationFrame(loop)
+  }
+
+  const api: GalaxyScene = {
+    anchors,
+    resize(w, h) {
+      W = Math.max(1, Math.round(w)); H = Math.max(1, Math.round(h))
+      portrait = W / H < 1
+      renderer.setSize(W, H, false)
+      res.w = W; res.h = H
+      ;[allLines.mat, lit.mat].forEach((mat) => mat.resolution.set(W, H))
+      placeCamera()
+      if (!running) draw(0)
+    },
+    setProgress(p) { progress = clamp(p); placeCamera() },
+    setMoment(next) {
+      let changed = false
+      ;(Object.keys(next) as (keyof Moment)[]).forEach((k) => { const v = clamp(next[k] ?? 0); if (m[k] !== v) { m[k] = v; changed = true } })
+      if (changed) momentDirty = true
+    },
+    project(anchor) {
+      tmp.set(anchor[0], anchor[1], anchor[2]).project(camera)
+      return { x: (tmp.x + 1) / 2 * W, y: (1 - tmp.y) / 2 * H, visible: tmp.z > -1 && tmp.z < 1 }
+    },
+    start() {
+      if (running || opts.reduce) return
+      running = true; last = performance.now()
+      raf = requestAnimationFrame(loop)
+    },
+    stop() { running = false; if (raf) cancelAnimationFrame(raf); raf = 0 },
+    renderOnce() { draw(0) },
+    dispose() {
+      api.stop()
+      scene.clear()
+      disposables.forEach((d) => d.dispose())
+      renderer.dispose()
+      renderer.forceContextLoss()
+    },
+  }
+  return api
+}
