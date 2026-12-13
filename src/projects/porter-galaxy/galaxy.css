@@ -6,6 +6,7 @@
 .pg-porter-galaxy *, .pg-porter-galaxy *::before, .pg-porter-galaxy *::after { box-sizing: border-box; }
 /* The night the card grows into; it lives on <body> during the flight, so it is not scoped. */
 .gx-mat { background: radial-gradient(120% 90% at 50% 36%, #10204A 0%, #0A1230 42%, #05070F 100%); }
+.pg-porter-galaxy .lvh { position: fixed; left: 0; top: 0; width: 0; height: 100vh; height: 100lvh; visibility: hidden; pointer-events: none; }
 .pg-porter-galaxy .track { position: relative; }
 .pg-porter-galaxy .stage { position: sticky; top: 0; overflow: hidden; width: 100%; }
 /* The page's night: sky gradient, three soft glows, and a static star layer. */
@@ -25,28 +26,38 @@
 /* Names: absolutely placed, moved each frame with transform only. */
 .pg-porter-galaxy .names { position: absolute; inset: 0; pointer-events: none; z-index: 4; opacity: 0; transition: opacity 480ms cubic-bezier(.23, 1, .32, 1); }
 .pg-porter-galaxy .names.on { opacity: 1; }
-.pg-porter-galaxy .names .hub, .pg-porter-galaxy .names .ns { position: absolute; left: 0; top: 0; width: max-content; white-space: nowrap; }
+.pg-porter-galaxy .names .hub, .pg-porter-galaxy .names .tag { position: absolute; left: 0; top: 0; width: max-content; white-space: nowrap; font: 500 12px/1 var(--mono); color: var(--gi); text-shadow: 0 0 10px #070B1C, 0 0 3px #070B1C; opacity: 0; }
+.pg-porter-galaxy .names .ns { position: absolute; left: 0; top: 0; width: max-content; white-space: nowrap; }
 .pg-porter-galaxy .names .hub { font: 600 15px/1 var(--body); color: var(--gi); }
 .pg-porter-galaxy .names .hub, .pg-porter-galaxy .names .ns { text-shadow: 0 0 10px #070B1C, 0 0 3px #070B1C; }
 .pg-porter-galaxy .names .ns { font: 500 13px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--gi2); }
 .pg-porter-galaxy.moving .names .hub, .pg-porter-galaxy.moving .names .ns { will-change: transform; }
 /* Cards: one glass surface each, no box inside. They come in with their moment; the mount writes opacity and transform only. */
-.pg-porter-galaxy .card { position: absolute; z-index: 5; width: 420px; padding: 28px 30px 30px; border-radius: 22px; background: rgba(12,20,46,.66); -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); box-shadow: inset 0 0 0 1px rgba(170,196,255,.16), 0 24px 60px rgba(2,6,20,.45); opacity: 0; visibility: hidden; pointer-events: none; --tone: #00D4FF; }
+.pg-porter-galaxy .card { position: absolute; z-index: 5; width: 460px; padding: 28px 30px 30px; border-radius: 22px; background: rgba(12,20,46,.66); -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%); box-shadow: inset 0 0 0 1px rgba(170,196,255,.16), inset 0 1px 0 rgba(255,255,255,.08), 0 24px 60px rgba(2,6,20,.45); opacity: 0; visibility: hidden; pointer-events: none; --tone: #00D4FF; }
+.pg-porter-galaxy .card::before { content: ''; position: absolute; inset: -70px; z-index: -1; border-radius: 50%; pointer-events: none; background: radial-gradient(closest-side, rgba(70,120,255,.2), rgba(70,120,255,0)); }
+@supports (background: color-mix(in srgb, red 10%, transparent)) { .pg-porter-galaxy .card::before { background: radial-gradient(closest-side, color-mix(in srgb, var(--tone) 18%, transparent), transparent); } }
 .pg-porter-galaxy .card.fail { --tone: #FF6B6B; }
 .pg-porter-galaxy .card.fail.ok { --tone: #5BFFB0; }
 .pg-porter-galaxy .card .eb { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font: 500 13px/1 var(--mono); letter-spacing: .16em; color: var(--tone); transition: color 200ms ease; }
 .pg-porter-galaxy .card .eb i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; box-shadow: 0 0 10px 1px currentColor; flex: none; }
 .pg-porter-galaxy .card h2 { margin: 0; font: 700 30px/32px var(--display); letter-spacing: -.02em; color: var(--gi); text-wrap: balance; }
-.pg-porter-galaxy .card .route { margin: 18px 0 0; font: 400 14px/1.5 var(--mono); color: var(--gi2); }
+.pg-porter-galaxy .card .route { margin: 18px 0 0; font: 400 13px/1.5 var(--mono); color: var(--gi2); white-space: nowrap; }
 .pg-porter-galaxy .card .rows { margin: 22px 0 0; display: grid; gap: 10px; }
 .pg-porter-galaxy .card .rows div { display: flex; justify-content: space-between; gap: 16px; font: 400 14px/1.3 var(--mono); }
 .pg-porter-galaxy .card .rows dt { color: rgba(227,234,255,.55); }
 .pg-porter-galaxy .card .rows dd { margin: 0; color: var(--gi); }
 .pg-porter-galaxy .card .mini { display: none; }
 .pg-porter-galaxy .ties { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: visible; }
-.pg-porter-galaxy .tie { fill: none; stroke-width: 1.5; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; stroke: rgba(0,212,255,.7); }
-.pg-porter-galaxy .tie.fail { stroke: rgba(255,107,107,.75); transition: stroke 200ms ease; }
-.pg-porter-galaxy .tie.fail.ok { stroke: rgba(91,255,176,.75); }
+.pg-porter-galaxy .tie { fill: none; stroke-width: 1.5; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; }
+.pg-porter-galaxy .tie.live { stroke: url(#pg-tie-live); }
+.pg-porter-galaxy .tie.fail { stroke: url(#pg-tie-fail); }
+.pg-porter-galaxy .ring { fill: none; stroke-width: 1.5; opacity: 0; }
+.pg-porter-galaxy .ring.live { stroke: rgba(0,212,255,.9); }
+.pg-porter-galaxy .ring.fail { stroke: rgba(255,107,107,.9); transition: stroke 200ms ease; }
+.pg-porter-galaxy .ring.fail.ok { stroke: rgba(91,255,176,.9); }
+.pg-porter-galaxy .grad stop { stop-color: #00D4FF; transition: stop-color 200ms ease; }
+.pg-porter-galaxy .grad.fail stop { stop-color: #FF6B6B; }
+.pg-porter-galaxy .grad.fail.ok stop { stop-color: #5BFFB0; }
 /* Copy */
 .pg-porter-galaxy .intro { position: absolute; z-index: 6; left: 6vw; top: 0; bottom: 0; width: 34vw; display: flex; flex-direction: column; justify-content: center; padding: 60px 0 6vh; }
 .pg-porter-galaxy .intro .nm { margin: 0 0 18px; font: 600 20px/1.2 var(--body); color: rgba(227,234,255,.6); }
@@ -55,7 +66,7 @@
 .pg-porter-galaxy .meta .pl { display: inline-flex; align-items: center; gap: 8px; color: var(--gi2); }
 .pg-porter-galaxy .meta svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 1.6; flex: none; }
 .pg-porter-galaxy .intro .gbtn { align-self: flex-start; }
-.pg-porter-galaxy .end { position: absolute; z-index: 6; left: 50%; top: 9vh; width: min(34rem, calc(100% - 48px)); transform: translateX(-50%); text-align: center; opacity: 0; visibility: hidden; }
+.pg-porter-galaxy .end { position: absolute; z-index: 6; left: 50%; top: max(128px, 15vh); width: min(34rem, calc(100% - 48px)); transform: translateX(-50%); text-align: center; opacity: 0; visibility: hidden; }
 .pg-porter-galaxy .end h2 { margin: 0 0 14px; font: 700 clamp(2.6rem, 5.2vw, 4.4rem)/1 var(--display); letter-spacing: -.04em; color: var(--gi); }
 .pg-porter-galaxy .end p { margin: 0 0 26px; font: 400 clamp(1.05rem, 1.4vw, 1.25rem)/1.5 var(--body); color: var(--gi2); text-wrap: balance; }
 .pg-porter-galaxy .gbtn { display: inline-flex; align-items: center; justify-content: center; height: 52px; padding: 0 28px; border-radius: 999px; background: var(--lime); color: #15210A; font: 600 16px var(--body); text-decoration: none; white-space: nowrap; transition: transform 160ms var(--ease-out), background-color 160ms ease; -webkit-tap-highlight-color: transparent; }
@@ -67,12 +78,12 @@
   .pg-porter-galaxy .intro .nm { font-size: 20px; margin-bottom: 10px; }
   .pg-porter-galaxy .intro h1 { font-size: clamp(32px, 9.4vw, 44px); margin-bottom: 14px; max-width: none; }
   .pg-porter-galaxy .meta { font-size: 16px; margin-bottom: 16px; gap: 6px 14px; }
-  .pg-porter-galaxy .end { top: 104px; }
+  .pg-porter-galaxy .end { top: 128px; }
   .pg-porter-galaxy .end h2 { font-size: 2.4rem; }
   .pg-porter-galaxy .card { left: 16px; right: 16px; bottom: 24px; width: auto; padding: 20px 22px; border-radius: 20px; }
   .pg-porter-galaxy .card .eb { margin-bottom: 10px; font-size: 12px; }
   .pg-porter-galaxy .card h2 { font-size: 24px; line-height: 26px; }
-  .pg-porter-galaxy .card .route { margin-top: 12px; font-size: 12px; }
+  .pg-porter-galaxy .card .route { margin-top: 12px; font-size: 12px; white-space: normal; text-wrap: balance; }
   .pg-porter-galaxy .card .rows { display: none; }
   .pg-porter-galaxy .card .mini { display: flex; justify-content: space-between; gap: 12px; margin: 14px 0 0; font: 400 13px/1.3 var(--mono); color: var(--gi); }
   .pg-porter-galaxy .card .mini span:last-child { color: var(--gi2); }

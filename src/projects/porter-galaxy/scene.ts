@@ -6,6 +6,7 @@ import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js'
 import { nodes, lines, litPath, failingPod, PALETTE, R, anchors, targets, type Vec3 } from './cluster'
+import type { POSE as PoseT } from './data'  // type only: the mount hands the values in, so this chunk shares no module with the page
 
 // Porter Galaxy drawn live: the app's own billboard discs and line segments over the fixed cluster in cluster.ts. Plain three, no
 // postprocessing: the soft light is an additive halo layer plus a few large "ring light" sprites. Draw calls: ring light, lines, lit path,
@@ -23,6 +24,13 @@ export interface GalaxyScene {
   anchors: typeof anchors
   // The two things a card's tie line points at.
   targets: typeof targets
+  // Every node's position, so the mount can keep a tie line clear of the dense parts.
+  pts: Vec3[]
+  // Runs on every drawn frame, after the camera is placed and before the draw: the mount moves names and lines with the idle orbit here.
+  onFrame(cb: (() => void) | null): void
+  // After a while with no scroll the loop drops to 30 frames a second; the idle motion stays.
+  setIdle(idle: boolean): void
+  lost(): boolean
   resize(w: number, h: number, portrait?: boolean): void // portrait defaults to w < h; the mount passes its own layout query
   // Scroll progress 0..1 across the track: a small orbit angle and a gentle screen offset, never a zoom.
   setProgress(p: number): void
@@ -35,11 +43,12 @@ export interface GalaxyScene {
   dispose(): void
 }
 
-const VS = `attribute vec3 aOffset; attribute vec3 aColor; attribute float aRadius; attribute float aOpacity; attribute float aBlink;
+const VS = `attribute vec3 aOffset; attribute vec3 aColor; attribute float aRadius; attribute float aOpacity; attribute float aBlink; attribute vec2 aBreath; uniform float uBreath;
 varying vec2 vUv; varying vec3 vColor; varying float vAlpha; uniform float uScale; uniform float uTime;
 void main(){
   vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
-  mv.xy += position.xy * aRadius * 2.0 * uScale;
+  float br = 1.0 + uBreath * 0.06 * sin(uTime * aBreath.y + aBreath.x) * step(0.5, aBreath.y);
+  mv.xy += position.xy * aRadius * 2.0 * uScale * br;
   gl_Position = projectionMatrix * mv;
   vUv = uv; vColor = aColor;
   vAlpha = aOpacity * mix(1.0, 0.62 + 0.38 * sin(uTime * 7.0), aBlink);
@@ -56,9 +65,9 @@ void main(){ float d = length(vUv - 0.5) * 2.0; if (d > 1.0) discard; gl_FragCol
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x))
 const smooth = (x: number) => x * x * (3 - 2 * x)
 
-interface Layer { mesh: Mesh; geo: InstancedBufferGeometry; mat: ShaderMaterial; off: Float32Array; col: Float32Array; rad: Float32Array; op: Float32Array; blink: Float32Array }
+interface Layer { mesh: Mesh; geo: InstancedBufferGeometry; mat: ShaderMaterial; off: Float32Array; col: Float32Array; rad: Float32Array; op: Float32Array; blink: Float32Array; breath: Float32Array }
 
-export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean; reduce: boolean }): GalaxyScene {
+export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean; reduce: boolean; pose: typeof PoseT }): GalaxyScene {
   const dpr = Math.min(window.devicePixelRatio || 1, 2)
   // MSAA buffers cost memory on iOS; at density 2 the pixels already hide the edges.
   const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: dpr < 2, powerPreference: 'high-performance' })
@@ -77,13 +86,13 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     geo.index = quad.index
     geo.setAttribute('position', quad.getAttribute('position'))
     geo.setAttribute('uv', quad.getAttribute('uv'))
-    const off = new Float32Array(n * 3), col = new Float32Array(n * 3), rad = new Float32Array(n), op = new Float32Array(n), blink = new Float32Array(n)
-    const attrs: [string, Float32Array, number][] = [['aOffset', off, 3], ['aColor', col, 3], ['aRadius', rad, 1], ['aOpacity', op, 1], ['aBlink', blink, 1]]
+    const off = new Float32Array(n * 3), col = new Float32Array(n * 3), rad = new Float32Array(n), op = new Float32Array(n), blink = new Float32Array(n), breath = new Float32Array(n * 2)
+    const attrs: [string, Float32Array, number][] = [['aOffset', off, 3], ['aColor', col, 3], ['aRadius', rad, 1], ['aOpacity', op, 1], ['aBlink', blink, 1], ['aBreath', breath, 2]]
     attrs.forEach(([name, arr, size]) => { const a = new InstancedBufferAttribute(arr, size); a.setUsage(DynamicDrawUsage); geo.setAttribute(name, a) })
     geo.instanceCount = n
     const mat = new ShaderMaterial({
       vertexShader: VS, fragmentShader: glow ? GLOW : BODY,
-      uniforms: { uScale: { value: uScale }, uGlow: { value: uGlow }, uTime: { value: 0 } },
+      uniforms: { uScale: { value: uScale }, uGlow: { value: uGlow }, uTime: { value: 0 }, uBreath: { value: opts.reduce ? 0 : 1 } },
       transparent: true, depthWrite: !glow && !additive, toneMapped: false,
       ...(additive ? { blending: AdditiveBlending } : {}),
     })
@@ -92,9 +101,9 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     mesh.renderOrder = order
     scene.add(mesh)
     disposables.push(geo, mat)
-    return { mesh, geo, mat, off, col, rad, op, blink }
+    return { mesh, geo, mat, off, col, rad, op, blink, breath }
   }
-  const touch = (l: Layer) => { (['aColor', 'aRadius', 'aOpacity', 'aBlink', 'aOffset'] as const).forEach((k) => { l.geo.getAttribute(k).needsUpdate = true }) }
+  const touch = (l: Layer) => { (['aColor', 'aRadius', 'aOpacity', 'aBlink', 'aOffset', 'aBreath'] as const).forEach((k) => { l.geo.getAttribute(k).needsUpdate = true }) }
 
   const N = nodes.length
   const c = new Color()
@@ -109,6 +118,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     c.set(PALETTE[n.kind].halo); halo.col.set([c.r, c.g, c.b], i * 3)
     c.set(PALETTE[n.kind].body); body.col.set([c.r, c.g, c.b], i * 3)
     halo.rad[i] = body.rad[i] = n.size
+    if (n.kind === 'pod') { const ph = Math.random() * 6.283, w = 6.283 / (2.5 + Math.random() * 1.5); halo.breath.set([ph, w], i * 2); body.breath.set([ph, w], i * 2) }
     halo.op[i] = body.op[i] = 1
   })
   touch(halo); touch(body)
@@ -152,12 +162,12 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   const dots: Dot[] = []
   let ds = 21
   const dr = () => (ds = (ds * 1664525 + 1013904223) % 4294967296) / 4294967296
-  lines.forEach((l, i) => { if (l.active) dots.push({ line: i, phase: dr(), speed: 0.1 + dr() * 0.08, lit: false }) })
-  litPath.forEach((i) => { for (let k = 0; k < 3; k++) dots.push({ line: i, phase: k / 3 + dr() * 0.1, speed: 0.38, lit: true }) })
+  lines.forEach((l, i) => { if (l.active) for (let k = 0; k < 2; k++) dots.push({ line: i, phase: k / 2 + dr() * 0.4, speed: 0.12 + dr() * 0.1, lit: false }) })
+  litPath.forEach((i) => { for (let k = 0; k < 4; k++) dots.push({ line: i, phase: k / 4 + dr() * 0.1, speed: 0.42, lit: true }) })
   const dotLayer = layer(dots.length, false, 1, 1, false, 3)
   dotLayer.mat.depthWrite = false
   c.set('#ffffff')
-  dots.forEach((_, i) => { dotLayer.col.set([c.r, c.g, c.b], i * 3); dotLayer.rad[i] = 1.7 })
+  dots.forEach((_, i) => { dotLayer.col.set([c.r, c.g, c.b], i * 3); dotLayer.rad[i] = dots[i].lit ? 3.4 : 2.6 })
   touch(dotLayer)
 
   // ---------- Moment state ----------
@@ -192,33 +202,49 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   // ---------- Camera: a fixed orbit, scroll only nudges the angle and the view offset ----------
   let W = 1, H = 1, portrait = opts.portrait, progress = 0
   const eye = new Vector3(), look = new Vector3(), tmp = new Vector3()
+  // Idle orbit: the whole galaxy turns once in about 135 s on top of the scroll orbit. It runs in the hero and the closing; in the moments it
+  // unwinds to the angle the cards were laid out for (by the shortest way), so a card never points at a Pod that has drifted behind the ring.
+  const TAU = Math.PI * 2, OMEGA = TAU / 135
+  let spinS = 0, spinN = 0, gSpin = 1
   function placeCamera() {
-    // Hero, then the two moments (galaxy to the left on desktop, a little up on the phone, so a card has room), then the closing.
+    // Hero, then the two moments (galaxy to the left on desktop, lower on the phone, so a card has room), then the closing.
     // With reduced motion the camera does not travel: it cuts between the three set-ups, and never drifts.
     const e1 = opts.reduce ? (progress >= 0.16 ? 1 : 0) : smooth(clamp((progress - 0.12) / 0.08))
     const f = opts.reduce ? e1 : smooth(clamp((progress - 0.42) / 0.08))
     const e2 = opts.reduce ? (progress >= 0.88 ? 1 : 0) : smooth(clamp((progress - 0.84) / 0.08))
+    gSpin = opts.reduce ? 0 : 1 - e1 * (1 - e2)
     camera.fov = portrait ? 58 : 42
     // On the phone layout the ring fills about 92% of the width on a phone, and a tablet or a small landscape window sits closer, up to what fits in height.
-    const k = (portrait ? clamp(Math.min(0.98, 0.484 / (W / H)), 0.62, 1.05) : 1.08) * (1 + 0.1 * e2) // a little room at the sides for the names; a small pull back at the end
-    const D = portrait ? [0, 600 * k, 1350 * k] : [0, 470 * k, 960 * k]
-    const a = (-0.18 * e1 - 0.12 * f) * (1 - e2)
+    const k = (portrait ? clamp(Math.min(0.98, 0.484 / (W / H)), 0.62, 1.05) : 1.15) * (1 + opts.pose.endZoom * e2) // a little room at the sides for the names
+    const D = portrait ? [0, 1200 * k, 950 * k] : [0, 580 * k, 940 * k]
+    const a = (-0.18 * e1 - 0.12 * f) * (1 - e2) + gSpin * (spinS - TAU * spinN)
     eye.set(D[0] * Math.cos(a) + D[2] * Math.sin(a), D[1], -D[0] * Math.sin(a) + D[2] * Math.cos(a))
-    look.set(0, portrait ? 150 : 0, 0)
+    look.set(0, portrait ? 120 : 0, 0)
     camera.position.copy(eye); camera.lookAt(look)
-    // The galaxy sits right of the words on desktop, centered under them on the phone.
-    if (portrait) camera.setViewOffset(W, H, 0, H * 0.15 * e1 * (1 - e2), W, H)
-    else camera.setViewOffset(W, H, W * (-0.19 + 0.31 * e1) * (1 - e2), -H * 0.15 * e2, W, H)
+    // The galaxy sits right of the words on desktop, under them on the phone. POSE says where, as fractions of the stage.
+    if (portrait) {
+      const P = opts.pose.portrait
+      const m = P.m + clamp((W / H - 0.5) * 0.32, 0, 0.1) // a tablet is shorter in proportion: the moments need the galaxy higher, clear of the card
+      camera.setViewOffset(W, H, 0, H * ((P.h * (1 - e1) + m * e1) * (1 - e2) + P.c * e2), W, H)
+    } else {
+      const P = opts.pose.desktop
+      camera.setViewOffset(W, H, W * (P.hx + (P.mx - P.hx) * e1) * (1 - e2), H * (P.hy * (1 - e2) + P.cy * e2), W, H)
+    }
     camera.aspect = W / H
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
   }
 
   // ---------- Loop ----------
-  let raf = 0, running = false, last = 0, clock = 0
+  let raf = 0, running = false, last = 0, clock = 0, lastDraw = 0, idle = false
+  let hook: (() => void) | null = null
   const dpos = (a: Vec3, b: Vec3, t: number) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
   function draw(dt: number) {
     clock += dt
+    if (dt > 0) {
+      if (gSpin >= 0.999) { spinS += dt * OMEGA; spinN = Math.round(spinS / TAU) } else if (gSpin <= 0.001) { spinS = 0; spinN = 0 }
+      placeCamera()
+    }
     halo.mat.uniforms.uTime.value = body.mat.uniforms.uTime.value = clock
     if (momentDirty) applyMoment()
     dots.forEach((d, i) => {
@@ -226,24 +252,31 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
       const p = dpos(nodes[l.from].pos, nodes[l.to].pos, t)
       dotLayer.off.set(p, i * 3)
       const fade = Math.sin(Math.PI * t)
-      dotLayer.op[i] = (d.lit ? 0.95 * m.lit : 0.7) * Math.sqrt(fade)
+      dotLayer.op[i] = (d.lit ? m.lit : 0.95) * Math.sqrt(fade)
     })
     dotLayer.geo.getAttribute('aOffset').needsUpdate = true
     dotLayer.geo.getAttribute('aOpacity').needsUpdate = true
+    hook?.()
     renderer.render(scene, camera)
   }
   function loop(now: number) {
     raf = 0
     if (!running) return
+    raf = requestAnimationFrame(loop)
+    if (idle && now - lastDraw < 30) return // idle: 30 frames a second
+    lastDraw = now
     const dt = Math.min(0.05, (now - last) / 1000)
     last = now
     draw(dt)
-    raf = requestAnimationFrame(loop)
   }
 
   const api: GalaxyScene = {
     anchors,
     targets,
+    pts: nodes.map((n) => n.pos),
+    onFrame(cb) { hook = cb },
+    setIdle(v) { idle = v },
+    lost() { return renderer.getContext().isContextLost() },
     resize(w, h, por) {
       W = Math.max(1, Math.round(w)); H = Math.max(1, Math.round(h))
       portrait = por ?? W / H < 1
@@ -265,17 +298,18 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     },
     start() {
       if (running || opts.reduce) return
-      running = true; last = performance.now()
+      running = true; last = lastDraw = performance.now()
       raf = requestAnimationFrame(loop)
     },
     stop() { running = false; if (raf) cancelAnimationFrame(raf); raf = 0 },
     renderOnce() { draw(0) },
     dispose() {
       api.stop()
+      hook = null
       scene.clear()
       disposables.forEach((d) => d.dispose())
       renderer.dispose()
-      renderer.forceContextLoss()
+      try { renderer.forceContextLoss() } catch { /* already gone */ }
     },
   }
   return api

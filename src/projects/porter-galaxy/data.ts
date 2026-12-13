@@ -9,6 +9,14 @@ export const REPO = pitch.cta![1]
 
 // Pod and node names stay as they are in Kubernetes; only the labels are translated.
 export const POD = 'payments-api-7f9c4', NODE = 'worker-3'
+// Where the galaxy sits on the stage, as fractions of the stage. The scene and the still (no WebGL) both read these so they never disagree.
+// Desktop: x is the view offset (negative moves the galaxy right), y likewise (negative moves it down). Phone and tablet: `up` moves it up.
+export const POSE = {
+  desktop: { hx: -0.2, mx: 0.12, hy: -0.05, cy: -0.21 },
+  portrait: { h: -0.09, m: 0.01, c: -0.08 },
+  endZoom: 0.03,
+}
+
 export interface CardCopy {
   live: { eyebrow: string; title: string; route: string }
   fail: { eyebrow: string; running: string; title: string; pod: string; restarts: string; node: string; restartsUnit: string }
