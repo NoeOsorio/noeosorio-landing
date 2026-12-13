@@ -27,7 +27,7 @@ async function open(w, h, dsf) {
 }
 
 // The galaxy and its names alone, on a transparent page.
-for (const [name, w, h, dsf, q] of [['still-d', 1440, 900, 1, 0.38], ['still-m', 390, 844, 1.6, 0.55]]) {
+for (const [name, w, h, dsf, q] of [['still-d', 1440, 900, 1, 0.32], ['still-m', 390, 844, 1.6, 0.44]]) {
   const { ctx, page } = await open(w, h, dsf)
   await page.addStyleTag({ content: 'html,body{background:transparent!important}body *{visibility:hidden!important}.gl,.names,.names *:not([style*="hidden"]){visibility:visible!important}' })
   const png = await page.screenshot({ omitBackground: true })

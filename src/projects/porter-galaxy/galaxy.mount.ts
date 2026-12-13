@@ -29,10 +29,10 @@ const EO = bez(0.23, 1, 0.32, 1), EIO = bez(0.77, 0, 0.175, 1)
 
 // Where the story's beats sit on the track (0..1). The hero rests first, then each moment dwells, then the closing.
 const B = {
-  hero: .12, namesOut: [.1, .16] as const,
-  traffic: { lit: [.16, .24] as const, card: [.18, .235] as const, litOut: [.42, .47] as const, cardOut: [.43, .45] as const },
-  fail: { fail: [.44, .49] as const, card: [.50, .545] as const, recover: [.70, .74] as const, cardOut: [.82, .84] as const, off: [.84, .88] as const },
-  end: [.88, .95] as const, namesEnd: .84,
+  hero: .08, namesOut: [.06, .12] as const,
+  traffic: { lit: [.10, .18] as const, card: [.12, .17] as const, litOut: [.36, .40] as const, cardOut: [.37, .39] as const },
+  fail: { fail: [.38, .44] as const, card: [.39, .44] as const, recover: [.62, .66] as const, cardOut: [.76, .78] as const, off: [.78, .82] as const },
+  end: [.82, .90] as const, namesEnd: .78,
 }
 // Phone layout is the same query the stylesheet uses, so the scene and the CSS never disagree.
 const POR_Q = '(max-width: 760px), (max-aspect-ratio: 1/1), (max-width: 1100px)'
@@ -41,7 +41,7 @@ const STILL_D = '/projects/porter-galaxy/still-d.webp', STILL_M = '/projects/por
 
 function rng(seed: number) { let s = seed; return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296 } }
 
-const TRACK_SCREENS = 6
+const TRACK_SCREENS = 5
 
 interface NameBox { el: HTMLElement; a: Vec3; kind: 'hub' | 'ns'; id: string; w: number; h: number }
 
@@ -98,10 +98,12 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   }
   // Built once the scene is ready: a name is only useful where the camera can place it.
   let names: NameBox[] = []
-  const tag = { el: null as HTMLElement | null, w: 0, h: 0 } // the end of the traffic route, named while its card shows
+  // The names of what each card points at (payments-api, the failing Pod), shown with their card.
+  let tags: { el: HTMLElement; w: number; h: number; key: 'traffic' | 'failing' }[] = []
   function buildNames(anchors: GalaxyScene['anchors']) {
-    el.names.innerHTML = `<span class="hub">Internet</span><span class="hub">Ingress</span>${anchors.ns.map((n) => `<span class="ns">${n.name}</span>`).join('')}<span class="tag">payments-api</span>`
-    tag.el = el.names.querySelector<HTMLElement>('.tag')
+    el.names.innerHTML = `<span class="hub">Internet</span><span class="hub">Ingress</span>${anchors.ns.map((n) => `<span class="ns">${n.name}</span>`).join('')}<span class="tag">payments-api</span><span class="tag">${POD}</span>`
+    const tg = [...el.names.querySelectorAll<HTMLElement>('.tag')]
+    tags = [{ el: tg[0], w: 0, h: 0, key: 'traffic' }, { el: tg[1], w: 0, h: 0, key: 'failing' }]
     const g = scene!.groups
     groupIdx = anchors.ns.map((_, k) => g.flatMap((v, i) => (v === k ? [i] : [])))
     names = [
@@ -144,7 +146,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     top = el.track.getBoundingClientRect().top + scrollY
     range = Math.max(1, el.track.offsetHeight - vh)
     names.forEach((n) => { n.w = n.el.offsetWidth; n.h = n.el.offsetHeight })
-    if (tag.el) { tag.w = tag.el.offsetWidth; tag.h = tag.el.offsetHeight }
+    tags.forEach((t) => { t.w = t.el.offsetWidth; t.h = t.el.offsetHeight })
     // Cards: right of the galaxy on desktop, under it on the phone. Their boxes are read here, never in the frame.
     ;(['live', 'fail'] as const).forEach((k) => {
       const c = el[k]
@@ -152,7 +154,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
       const w = c.offsetWidth, h = c.offsetHeight
       if (por) box[k] = { l: 16, t: vh - 24 - h, w, h }
       else {
-        const l = Math.min(Math.round(vw * .677), vw - w - 24), t = Math.round(vh * .52 - h / 2)
+        const l = Math.min(Math.round(vw * .677), vw - w - 48), t = Math.round(vh * .52 - h / 2)
         c.style.left = l + 'px'; c.style.top = t + 'px'
         box[k] = { l, t, w, h }
       }
@@ -165,11 +167,11 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   // A cluster point as CSS pixels, and the length of a 3D radius there, so labels and lines can stay clear of a Pod.
   const radiusPx = (tg: Vec3, r3: number) => { const a = scene!.project(tg), b = scene!.project([tg[0] + r3, tg[1], tg[2]]); return Math.hypot(b.x - a.x, b.y - a.y) }
   // The failing Pod's disc, in cluster units: it grows while it fails, as the scene draws it.
-  const podRadius = (fail: number, rec: number) => 4.2 * (1 + 2.6 * fail - 1.3 * fail * rec)
+  const podRadius = (fail: number, rec: number) => 4.2 * (1 + 3.6 * fail - 1.8 * fail * rec)
   const SERVICE_R = 6 // the payments-api service disc, in cluster units
 
   // What the frame decided, kept so the idle orbit can move the names and lines on its own frames without a scroll.
-  const st = { p: 0, in1: 0, in2: 0, pr: podRadius(0, 0) }
+  const st = { p: 0, in1: 0, in2: 0, d1: 0, d2: 0, pr: podRadius(0, 0) }
 
   // ---------- Names and lines, kept clear of nodes, lines and each other ----------
   interface Rect { x0: number; y0: number; x1: number; y1: number }
@@ -190,16 +192,23 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     // No name may sit on the Internet to Ingress line, nor (while the traffic card shows) on the lit line down to payments-api.
     const obst: number[][] = [...segs]
     if (hubs.length === 2) obst.push([hubs[0].pt.x, hubs[0].pt.y, hubs[1].pt.x, hubs[1].pt.y])
-    const tagPt = tag.el ? scene.project(scene.targets.traffic) : null
-    if (tagPt && hubs.length === 2 && st.in1 > 0) obst.push([hubs[1].pt.x, hubs[1].pt.y, tagPt.x, tagPt.y])
+    const tagPts = tags.map((t) => ({ t, pt: scene!.project(t.key === 'traffic' ? scene!.targets.traffic : scene!.targets.failing), a: t.key === 'traffic' ? st.in1 : st.in2 }))
+    const trafficPt = tagPts[0] ? tagPts[0].pt : null
+    if (trafficPt && hubs.length === 2 && st.in1 > 0) obst.push([hubs[1].pt.x, hubs[1].pt.y, trafficPt.x, trafficPt.y])
+    // The ring each tie ends on, and the node inside it, are not for names to sit on.
+    segs.forEach((sg) => { if (sg.length > 6) taken.push({ x0: sg[4] - sg[6] - 12, y0: sg[5] - sg[6] - 12, x1: sg[4] + sg[6] + 12, y1: sg[5] + sg[6] + 12 }) })
     const rc = scene.project([0, 0, 0])
+    // Cluster centres, once: the fan of lines out of Ingress runs to them, so no hub name sits in the fan.
+    const cen = groupIdx.map((idx) => { let x = 0, y = 0; idx.forEach((i) => { x += ptsPx[i].x; y += ptsPx[i].y }); return { x: x / (idx.length || 1), y: y / (idx.length || 1) } })
+    if (hubs.length === 2) cen.forEach((cn) => obst.push([hubs[1].pt.x, hubs[1].pt.y, cn.x, cn.y]))
     const free = (r: Rect) => !(r.x0 < 6 || r.x1 > vw - 6 || r.y0 < 70 || r.y1 > vh - 6) && !taken.some((t) => rectsHit(r, t)) && !ptsPx.some((q) => inRect(q.x, q.y, r)) &&
       !obst.some((sg) => { const l = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]), c = Math.max(2, Math.ceil(l / 6)); for (let t = 0; t <= c; t++) { if (inRect(sg[0] + (sg[2] - sg[0]) * t / c, sg[1] + (sg[3] - sg[1]) * t / c, r)) return true } return false })
-    // Beside its node: Internet to its right, Ingress to its left and a little up; other sides when the ring is turned and one is taken.
+    // Beside its node: Internet to its right; Ingress above and to its left, out of the fan below it. Other sides when the ring is turned.
     hubs.forEach(({ n, pt }) => {
       const ing = n.id === 'ingress'
-      const c = ing ? [[-n.w - 16, -n.h / 2 - 12], [16, -n.h / 2 - 14], [-n.w - 16, -n.h / 2], [16, -n.h / 2 + 4], [-n.w / 2, -n.h - 18]] : [[16, -n.h / 2], [-n.w - 16, -n.h / 2], [-n.w / 2, -n.h - 14], [16, -n.h / 2 + 10]]
+      const c = ing ? [[-n.w - 8, -n.h - 10], [10, -n.h - 12], [-n.w - 18, -n.h / 2 - 6], [-n.w / 2, -n.h - 22]] : [[16, -n.h / 2], [-n.w - 16, -n.h / 2], [-n.w / 2, -n.h - 14], [16, -n.h / 2 + 10]]
       let at = c[0]
+      // The fan is for the other names to avoid, not Ingress's own: test it without the lines from its own node.
       for (const o of c) { if (free({ x0: pt.x + o[0] - 3, y0: pt.y + o[1] - 3, x1: pt.x + o[0] + n.w + 3, y1: pt.y + o[1] + n.h + 3 })) { at = o; break } }
       const x = cl(pt.x + at[0], 6, vw - n.w - 6), y = pt.y + at[1]
       put(n.el, 'transform', `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`)
@@ -207,15 +216,20 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
       put(n.el, 'visibility', pt.visible ? 'visible' : 'hidden')
       taken.push({ x0: x - 3, y0: y - 3, x1: x + n.w + 3, y1: y + n.h + 3 })
     })
-    if (tag.el && tagPt) {
-      let at = { x: tagPt.x + 12, y: tagPt.y - tag.h - 8 }
-      const opts = [[12, -tag.h - 8], [-tag.w - 12, -tag.h - 8], [12, 8], [-tag.w - 12, 8], [-tag.w - 14, -tag.h / 2]]
-      for (const [dx, dy] of opts) { const r: Rect = { x0: tagPt.x + dx - 3, y0: tagPt.y + dy - 3, x1: tagPt.x + dx + tag.w + 3, y1: tagPt.y + dy + tag.h + 3 }; if (free(r)) { at = { x: tagPt.x + dx, y: tagPt.y + dy }; break } }
-      put(tag.el, 'transform', `translate3d(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px,0)`)
-      put(tag.el, 'opacity', st.in1.toFixed(3))
-      put(tag.el, 'visibility', tagPt.visible && st.in1 > 0 ? 'visible' : 'hidden')
-      if (st.in1 > 0) taken.push({ x0: at.x - 3, y0: at.y - 3, x1: at.x + tag.w + 3, y1: at.y + tag.h + 3 })
-    }
+    // Names for what a card points at: up and to the right of the node with a 16px gap, or the free side nearest to that.
+    tagPts.forEach(({ t, pt, a }) => {
+      const g = (t.key === 'failing' ? radiusPx(scene!.targets.failing, st.pr) : radiusPx(scene!.targets.traffic, SERVICE_R)) + 16
+      const o = [[g, -t.h - g * .45], [-t.w - g, -t.h - g * .45], [g, g * .35], [-t.w - g, g * .35], [g, -t.h / 2], [-t.w - g, -t.h / 2], [-t.w / 2, -t.h - g], [-t.w / 2, g]]
+      // Each side is tried as it falls, then shifted in from the screen edge, so a name is never cut.
+      const fit = (d: number[]) => [cl(pt.x + d[0], 6, vw - t.w - 6) - pt.x, d[1]]
+      o.push(...o.map(fit))
+      let at = fit(o[0])
+      for (const d of o) { if (free({ x0: pt.x + d[0] - 3, y0: pt.y + d[1] - 3, x1: pt.x + d[0] + t.w + 3, y1: pt.y + d[1] + t.h + 3 })) { at = d; break } }
+      put(t.el, 'transform', `translate3d(${(pt.x + at[0]).toFixed(1)}px,${(pt.y + at[1]).toFixed(1)}px,0)`)
+      put(t.el, 'opacity', a.toFixed(3))
+      put(t.el, 'visibility', pt.visible && a > 0 ? 'visible' : 'hidden')
+      if (a > 0) taken.push({ x0: pt.x + at[0] - 12, y0: pt.y + at[1] - 12, x1: pt.x + at[0] + t.w + 12, y1: pt.y + at[1] + t.h + 12 })
+    })
     names.forEach((n) => {
       if (n.kind !== 'ns') return
       const keep = n.id === 'payments'
@@ -260,12 +274,12 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     const t = cl(((px - ax) * dx + (py - ay) * dy) / l2)
     return Math.hypot(px - (ax + dx * t), py - (ay + dy * t))
   }
-  function tie(path: SVGPathElement, ring: SVGCircleElement, grad: SVGLinearGradientElement, b: Box, tg: Vec3, draw: number, r3: number): number[] {
+  function tie(path: SVGPathElement, ring: SVGCircleElement, grad: SVGLinearGradientElement, b: Box, tg: Vec3, draw: number, alpha: number, r3: number): number[] {
     const pt = scene!.project(tg), nr = radiusPx(tg, r3)
     let sx: number, sy: number
     // Start points to choose from: along the card's left edge on desktop, along its top edge (leaning away from the Pods) on the phone.
     const cands: number[][] = por
-      ? [0, -50, -100, 50, 100].map((d) => [cl(pt.x + d, b.l + 24, b.l + b.w - 24), b.t])
+      ? [0, -40, -80, -120, 40, 80, 120].map((d) => [cl(pt.x + d, b.l + 24, b.l + b.w - 24), b.t])
       : [.12, .3, .5, .7, .88].map((f) => [b.l, b.t + b.h * f])
     const score = cands.map(([cx, cy]) => {
       let m = 1e9
@@ -290,26 +304,27 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     putAttr(grad, 'x1', sx.toFixed(1)); putAttr(grad, 'y1', sy.toFixed(1)); putAttr(grad, 'x2', lx.toFixed(1)); putAttr(grad, 'y2', ly.toFixed(1))
     putAttr(grad.children[1], 'offset', Math.min(.5, 32 / ll).toFixed(3))
     putAttr(ring, 'cx', rx.toFixed(1)); putAttr(ring, 'cy', ry.toFixed(1))
-    put(path, 'opacity', reduce ? draw.toFixed(3) : draw > 0 ? '1' : '0')
+    // It draws in with its card, and leaves by fading with the card: it never retracts.
+    put(path, 'opacity', alpha.toFixed(3))
     put(path, 'strokeDashoffset', reduce ? '0' : (1 - draw).toFixed(3))
-    put(ring, 'opacity', (reduce ? draw : S(draw, .7, 1)).toFixed(3))
-    return [sx, sy, lx, ly]
+    put(ring, 'opacity', (reduce ? alpha : alpha * S(draw, .7, 1)).toFixed(3))
+    return [sx, sy, lx, ly, pt.x, pt.y, nr]
   }
 
   // Names and lines, from what the last frame decided and the camera as it is now.
   function overlay() {
     if (!scene || disposed) return
-    const { p, in1, in2, pr } = st
+    const { p, in1, in2, pr, d1, d2 } = st
     projectAll()
     const segs: number[][] = []
-    if (in1 > 0) segs.push(tie(el.tieL, el.ringL, el.gradL, box.live, scene.targets.traffic, in1, SERVICE_R)); else { put(el.tieL, 'opacity', '0'); put(el.ringL, 'opacity', '0'); startIdx.delete(el.tieL) }
-    if (in2 > 0) segs.push(tie(el.tieF, el.ringF, el.gradF, box.fail, scene.targets.failing, in2, pr)); else { put(el.tieF, 'opacity', '0'); put(el.ringF, 'opacity', '0'); startIdx.delete(el.tieF) }
+    if (in1 > 0) segs.push(tie(el.tieL, el.ringL, el.gradL, box.live, scene.targets.traffic, d1, in1, SERVICE_R)); else { put(el.tieL, 'opacity', '0'); put(el.ringL, 'opacity', '0'); startIdx.delete(el.tieL) }
+    if (in2 > 0) segs.push(tie(el.tieF, el.ringF, el.gradF, box.fail, scene.targets.failing, d2, in2, pr)); else { put(el.tieF, 'opacity', '0'); put(el.ringF, 'opacity', '0'); startIdx.delete(el.tieF) }
     placeNames(p, segs)
   }
 
   // The still follows the same camera story as the scene (mirrors scene.ts, same POSE), with a transform only.
   function stillPose(p: number) {
-    const e1 = reduce ? (p >= .16 ? 1 : 0) : EIO(S(p, .12, .2)), e2 = reduce ? (p >= .88 ? 1 : 0) : EIO(S(p, .84, .92))
+    const e1 = reduce ? (p >= .12 ? 1 : 0) : EIO(S(p, .08, .16)), e2 = reduce ? (p >= .84 ? 1 : 0) : EIO(S(p, .8, .88))
     let tx = 0, ty = 0
     if (por) { const P = POSE.portrait, mm = P.m + cl((vw / vh - 0.5) * 0.32, 0, 0.1); ty = -vh * ((P.h * (1 - e1) + mm * e1) * (1 - e2) + P.c * e2 - P.h) }
     else { const P = POSE.desktop; tx = -vw * ((P.hx + (P.mx - P.hx) * e1) * (1 - e2) - P.hx); ty = -vh * ((P.hy * (1 - e2) + P.cy * e2) - P.hy) }
@@ -330,6 +345,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     // Cards come in with their moment (ease-out, from a small rise) and leave over a shorter stretch. With reduced motion: opacity only.
     const in1 = EO(S(p, ...T.card)) * (1 - S(p, ...T.cardOut))
     const in2 = EO(S(p, ...F.card)) * (1 - S(p, ...F.cardOut))
+    const d1 = EO(S(p, ...T.card)), d2 = EO(S(p, ...F.card))
     const rise = (v: number) => `translate3d(0,${reduce ? '0' : ((1 - v) * 12).toFixed(1)}px,0)`
     put(el.live, 'opacity', in1.toFixed(3)); put(el.live, 'visibility', in1 > 0 ? 'visible' : 'hidden'); put(el.live, 'transform', rise(in1))
     put(el.fail, 'opacity', in2.toFixed(3)); put(el.fail, 'visibility', in2 > 0 ? 'visible' : 'hidden'); put(el.fail, 'transform', rise(in2))
@@ -345,7 +361,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     if (!scene) { put(el.tieL, 'opacity', '0'); put(el.tieF, 'opacity', '0'); put(el.ringL, 'opacity', '0'); put(el.ringF, 'opacity', '0'); return }
     scene.setMoment({ lit, fail, recover: rec, dim: S(p, ...F.fail) * (1 - rec) })
     scene.setProgress(p)
-    st.p = p; st.in1 = in1; st.in2 = in2; st.pr = podRadius(fail, rec)
+    st.p = p; st.in1 = in1; st.in2 = in2; st.d1 = d1; st.d2 = d2; st.pr = podRadius(fail, rec)
     overlay()
     // With no loop running (reduced motion) a changed frame has to be drawn by hand.
     if (reduce) scene.renderOnce()
@@ -414,7 +430,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     if (still || disposed) return
     try { scene?.dispose() } catch { /* the context is already gone */ }
     scene = null
-    names = []; tag.el = null; el.names.replaceChildren(); el.names.classList.remove('on')
+    names = []; tags = []; el.names.replaceChildren(); el.names.classList.remove('on')
     el.gl.style.display = 'none'
     const img = new Image()
     img.className = 'still'; img.alt = ''; img.decoding = 'async'; img.setAttribute('aria-hidden', 'true')

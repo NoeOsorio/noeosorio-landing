@@ -53,7 +53,7 @@ void main(){
   mv.xy += position.xy * aRadius * 2.0 * uScale * br;
   gl_Position = projectionMatrix * mv;
   vUv = uv; vColor = aColor;
-  vAlpha = aOpacity * mix(1.0, 0.62 + 0.38 * sin(uTime * 7.0), aBlink);
+  vAlpha = aOpacity * mix(1.0, 0.8 + 0.2 * sin(uTime * 7.0), aBlink);
 }`
 const BODY = `varying vec2 vUv; varying vec3 vColor; varying float vAlpha;
 void main(){ float d = length(vUv - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(vColor, vAlpha * smoothstep(1.0, 0.92, d));
@@ -127,9 +127,9 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
 
   // Ring light: a few very large soft sprites under each group, the haze the approved stills had. One draw call.
   const ringSpots: { p: Vec3; r: number; a: number }[] = []
-  for (let i = 0; i < 24; i++) {
-    const a = (i / 24) * Math.PI * 2 + 0.05
-    ringSpots.push({ p: [Math.cos(a) * R * 1.03, -6, Math.sin(a) * R * 1.03], r: 62, a: 0.2 })
+  for (let i = 0; i < 32; i++) {
+    const a = (i / 32) * Math.PI * 2 + 0.05
+    ringSpots.push({ p: [Math.cos(a) * R * 1.03, -6, Math.sin(a) * R * 1.03], r: 72, a: 0.34 })
   }
   const ring = layer(ringSpots.length, true, 1, 1, true, 0)
   c.set('#00cc66')
@@ -171,6 +171,11 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   c.set('#ffffff')
   dots.forEach((_, i) => { dotLayer.col.set([c.r, c.g, c.b], i * 3); dotLayer.rad[i] = dots[i].lit ? 3.4 : 2.6 })
   touch(dotLayer)
+  // The failing Pod gets its own two instances drawn last with no depth test, so it is never behind a neighbour or under the glow.
+  const hotHalo = layer(1, true, 3.6, 1.6, true, 5)
+  const hotBody = layer(1, false, 1, 1, false, 6)
+  hotHalo.mat.depthTest = false; hotBody.mat.depthTest = false; hotBody.mat.depthWrite = false
+  hotHalo.mesh.visible = hotBody.mesh.visible = false
 
   // ---------- Moment state ----------
   const m: Moment = { lit: 0, fail: 0, recover: 0, dim: 0 }
@@ -184,7 +189,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
       let r = baseRad[i], o = baseOp[i]
       if (n.kind === 'pod') o *= 1 - 0.5 * m.dim
       if (i === failIdx) {
-        r *= 1 + 2.6 * m.fail - 1.3 * m.fail * m.recover
+        r *= 1 + 3.6 * m.fail - 1.8 * m.fail * m.recover
         o = 1
         c.set(PALETTE.pod.body); const g = { r: c.r, g: c.g, b: c.b }
         c.set(PALETTE.failing.body); body.col.set([g.r + (c.r - g.r) * red, g.g + (c.g - g.g) * red, g.b + (c.b - g.b) * red], i * 3)
@@ -192,6 +197,20 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
         c.set(PALETTE.failing.halo); halo.col.set([h.r + (c.r - h.r) * red, h.g + (c.g - h.g) * red, h.b + (c.b - h.b) * red], i * 3)
         halo.op[i] = 1 + 1.2 * m.fail
         halo.blink[i] = body.blink[i] = red > 0.5 ? 1 : 0
+        const hot = m.fail > 0.01
+        hotHalo.mesh.visible = hotBody.mesh.visible = hot
+        if (hot) {
+          hotHalo.off.set(n.pos, 0); hotBody.off.set(n.pos, 0)
+          c.set(PALETTE.pod.body); const g2 = { r: c.r, g: c.g, b: c.b }
+          c.set(PALETTE.failing.body); hotBody.col.set([g2.r + (c.r - g2.r) * red, g2.g + (c.g - g2.g) * red, g2.b + (c.b - g2.b) * red], 0)
+          c.set(PALETTE.pod.halo); const h2 = { r: c.r, g: c.g, b: c.b }
+          c.set(PALETTE.failing.halo); hotHalo.col.set([h2.r + (c.r - h2.r) * red, h2.g + (c.g - h2.g) * red, h2.b + (c.b - h2.b) * red], 0)
+          hotHalo.rad[0] = hotBody.rad[0] = r; hotHalo.op[0] = 1 + 0.6 * m.fail; hotBody.op[0] = 1
+          hotHalo.blink[0] = hotBody.blink[0] = red > 0.5 ? 1 : 0
+          touch(hotHalo); touch(hotBody)
+        }
+        if (hot) { halo.op[i] = 0; body.op[i] = 0; halo.rad[i] = body.rad[i] = 0; continue }
+        halo.op[i] = o
       } else halo.op[i] = o
       body.rad[i] = halo.rad[i] = r
       body.op[i] = o
@@ -211,14 +230,14 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   function placeCamera() {
     // Hero, then the two moments (galaxy to the left on desktop, lower on the phone, so a card has room), then the closing.
     // With reduced motion the camera does not travel: it cuts between the three set-ups, and never drifts.
-    const e1 = opts.reduce ? (progress >= 0.16 ? 1 : 0) : smooth(clamp((progress - 0.12) / 0.08))
-    const f = opts.reduce ? e1 : smooth(clamp((progress - 0.42) / 0.08))
-    const e2 = opts.reduce ? (progress >= 0.88 ? 1 : 0) : smooth(clamp((progress - 0.84) / 0.08))
+    const e1 = opts.reduce ? (progress >= 0.12 ? 1 : 0) : smooth(clamp((progress - 0.08) / 0.08))
+    const f = opts.reduce ? e1 : smooth(clamp((progress - 0.38) / 0.08))
+    const e2 = opts.reduce ? (progress >= 0.84 ? 1 : 0) : smooth(clamp((progress - 0.8) / 0.08))
     gSpin = opts.reduce ? 0 : 1 - e1 * (1 - e2)
     camera.fov = portrait ? 58 : 42
     // On the phone layout the ring fills about 92% of the width on a phone, and a tablet or a small landscape window sits closer, up to what fits in height.
     const k = (portrait ? clamp(Math.min(0.98, 0.484 / (W / H)), 0.62, 1.05) : 1.15) * (1 + opts.pose.endZoom * e2) // a little room at the sides for the names
-    const D = portrait ? [0, 1200 * k, 950 * k] : [0, 580 * k, 940 * k]
+    const D = portrait ? [0, 1300 * k, 690 * k] : [0, 580 * k, 940 * k]
     // In the moments the ring turns so the payments group comes toward the card: nothing sits between the card and what it points at.
     const O = portrait ? opts.pose.orbit.portrait : opts.pose.orbit.desktop
     const a = (O[0] * e1 + (O[1] - O[0]) * f) * (1 - e2) + gSpin * (spinS - TAU * spinN)

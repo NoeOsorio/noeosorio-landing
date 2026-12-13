@@ -13,7 +13,7 @@ export const POD = 'payments-api-7f9c4', NODE = 'worker-3'
 // Desktop: x is the view offset (negative moves the galaxy right), y likewise (negative moves it down). Phone and tablet: `up` moves it up.
 export const POSE = {
   desktop: { hx: -0.2, mx: 0.12, hy: -0.05, cy: -0.21 },
-  portrait: { h: -0.09, m: 0.01, c: -0.08 },
+  portrait: { h: -0.09, m: 0.08, c: -0.08 },
   // Camera angle (radians) in the traffic moment and in the failing moment: payments turns toward the card.
   orbit: { desktop: [-1.0, -1.0], portrait: [-0.95, -0.95] } as { desktop: [number, number]; portrait: [number, number] },
   endZoom: 0.03,

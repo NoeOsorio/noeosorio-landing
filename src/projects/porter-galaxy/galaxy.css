@@ -26,10 +26,10 @@
 /* Names: absolutely placed, moved each frame with transform only. */
 .pg-porter-galaxy .names { position: absolute; inset: 0; pointer-events: none; z-index: 4; opacity: 0; transition: opacity 480ms cubic-bezier(.23, 1, .32, 1); }
 .pg-porter-galaxy .names.on { opacity: 1; }
-.pg-porter-galaxy .names .hub, .pg-porter-galaxy .names .tag { position: absolute; left: 0; top: 0; width: max-content; white-space: nowrap; font: 500 12px/1 var(--mono); color: var(--gi); text-shadow: 0 0 10px #070B1C, 0 0 3px #070B1C; opacity: 0; }
+.pg-porter-galaxy .names .hub, .pg-porter-galaxy .names .tag { position: absolute; left: 0; top: 0; width: max-content; white-space: nowrap; font: 500 12px/1 var(--mono); color: var(--gi); text-shadow: 0 0 6px rgba(6,10,28,.9), 0 0 12px rgba(6,10,28,.85), 0 0 2px #070B1C; opacity: 0; }
 .pg-porter-galaxy .names .ns { position: absolute; left: 0; top: 0; width: max-content; white-space: nowrap; }
 .pg-porter-galaxy .names .hub { font: 600 15px/1 var(--body); color: var(--gi); }
-.pg-porter-galaxy .names .hub, .pg-porter-galaxy .names .ns { text-shadow: 0 0 10px #070B1C, 0 0 3px #070B1C; }
+.pg-porter-galaxy .names .hub, .pg-porter-galaxy .names .ns, .pg-porter-galaxy .names .tag { text-shadow: 0 0 6px rgba(6,10,28,.9), 0 0 12px rgba(6,10,28,.85), 0 0 2px #070B1C; }
 .pg-porter-galaxy .names .ns { font: 500 13px/1 var(--mono); letter-spacing: .18em; text-transform: uppercase; color: var(--gi2); }
 .pg-porter-galaxy.moving .names .hub, .pg-porter-galaxy.moving .names .ns { will-change: transform; }
 /* Cards: one glass surface each, no box inside. They come in with their moment; the mount writes opacity and transform only. */
