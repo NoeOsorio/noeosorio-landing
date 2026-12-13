@@ -26,6 +26,8 @@ export interface GalaxyScene {
   targets: typeof targets
   // Every node's position, so the mount can keep a tie line clear of the dense parts.
   pts: Vec3[]
+  // The namespace of each node (-1 for Internet, the load balancer and Ingress): the mount keeps each name clear of its own cluster.
+  groups: number[]
   // Runs on every drawn frame, after the camera is placed and before the draw: the mount moves names and lines with the idle orbit here.
   onFrame(cb: (() => void) | null): void
   // After a while with no scroll the loop drops to 30 frames a second; the idle motion stays.
@@ -217,7 +219,9 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     // On the phone layout the ring fills about 92% of the width on a phone, and a tablet or a small landscape window sits closer, up to what fits in height.
     const k = (portrait ? clamp(Math.min(0.98, 0.484 / (W / H)), 0.62, 1.05) : 1.15) * (1 + opts.pose.endZoom * e2) // a little room at the sides for the names
     const D = portrait ? [0, 1200 * k, 950 * k] : [0, 580 * k, 940 * k]
-    const a = (-0.18 * e1 - 0.12 * f) * (1 - e2) + gSpin * (spinS - TAU * spinN)
+    // In the moments the ring turns so the payments group comes toward the card: nothing sits between the card and what it points at.
+    const O = portrait ? opts.pose.orbit.portrait : opts.pose.orbit.desktop
+    const a = (O[0] * e1 + (O[1] - O[0]) * f) * (1 - e2) + gSpin * (spinS - TAU * spinN)
     eye.set(D[0] * Math.cos(a) + D[2] * Math.sin(a), D[1], -D[0] * Math.sin(a) + D[2] * Math.cos(a))
     look.set(0, portrait ? 120 : 0, 0)
     camera.position.copy(eye); camera.lookAt(look)
@@ -274,6 +278,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     anchors,
     targets,
     pts: nodes.map((n) => n.pos),
+    groups: nodes.map((n) => n.ns),
     onFrame(cb) { hook = cb },
     setIdle(v) { idle = v },
     lost() { return renderer.getContext().isContextLost() },

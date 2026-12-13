@@ -94,8 +94,8 @@ export const anchors = {
   }),
 }
 
-// What each tie line ends on: the middle of the lit Ingress to payments-api segment, and the failing Pod.
+// What each tie line ends on: the payments-api service (the end of the route on the traffic card) and the failing Pod.
 export const targets: { traffic: Vec3; failing: Vec3 } = {
-  traffic: [0, 1, 2].map((i) => (nodes[ingress].pos[i] + nodes[litService].pos[i]) / 2) as Vec3,
+  traffic: nodes[litService].pos,
   failing: nodes[failingPod].pos,
 }
