@@ -18,6 +18,8 @@
     radial-gradient(120% 90% at 50% 36%, #10204A 0%, #0A1230 42%, #05070F 100%);
 }
 .pg-porter-galaxy .world canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+/* The still that stands in when WebGL is missing, in the canvas's place. */
+.pg-porter-galaxy .still { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 /* The galaxy canvas fills the stage; it never takes pointer events. */
 .pg-porter-galaxy .gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 /* Names: absolutely placed, moved each frame with transform only. */
@@ -43,7 +45,8 @@
 .pg-porter-galaxy .card .mini { display: none; }
 .pg-porter-galaxy .ties { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 4; pointer-events: none; overflow: visible; }
 .pg-porter-galaxy .tie { fill: none; stroke-width: 1.5; stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; stroke: rgba(0,212,255,.7); }
-.pg-porter-galaxy .tie.fail { stroke: rgba(255,107,107,.75); }
+.pg-porter-galaxy .tie.fail { stroke: rgba(255,107,107,.75); transition: stroke 200ms ease; }
+.pg-porter-galaxy .tie.fail.ok { stroke: rgba(91,255,176,.75); }
 /* Copy */
 .pg-porter-galaxy .intro { position: absolute; z-index: 6; left: 6vw; top: 0; bottom: 0; width: 34vw; display: flex; flex-direction: column; justify-content: center; padding: 60px 0 6vh; }
 .pg-porter-galaxy .intro .nm { margin: 0 0 18px; font: 600 20px/1.2 var(--body); color: rgba(227,234,255,.6); }
@@ -59,16 +62,7 @@
 @media (hover: hover) and (pointer: fine) { .pg-porter-galaxy .gbtn:hover { background: #E6FF7A; } }
 .pg-porter-galaxy .gbtn:active { transform: scale(.97); }
 .pg-porter-galaxy .gbtn:focus-visible { outline: 2px solid var(--lime); outline-offset: 3px; }
-/* Reduced motion: the hero, then the closing, no scrolling film. */
-.pg-porter-galaxy.rm .track { height: auto !important; }
-.pg-porter-galaxy.rm .stage { position: relative; height: 100vh; }
-.pg-porter-galaxy .rmcta { display: none; }
-.pg-porter-galaxy.rm .rmcta { display: block; background: var(--deep); padding: 96px max(16px, 4vw) 90px; color: var(--gi); }
-.pg-porter-galaxy .rmcta .in { max-width: 1100px; margin: 0 auto; }
-.pg-porter-galaxy .rmcta h2 { margin: 0 0 12px; font: 700 clamp(2.2rem, 4.2vw, 3.4rem)/1 var(--display); letter-spacing: -.035em; }
-.pg-porter-galaxy .rmcta p { margin: 0 0 22px; font: 400 1.15rem/1.5 var(--body); color: var(--gi2); }
-.pg-porter-galaxy.rm .end { display: none; }
-@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+@media (max-width: 760px), (max-aspect-ratio: 1/1), (max-width: 1100px) {
   .pg-porter-galaxy .intro { left: 24px; right: 24px; width: auto; top: 96px; bottom: auto; display: block; padding: 0; }
   .pg-porter-galaxy .intro .nm { font-size: 20px; margin-bottom: 10px; }
   .pg-porter-galaxy .intro h1 { font-size: clamp(32px, 9.4vw, 44px); margin-bottom: 14px; max-width: none; }

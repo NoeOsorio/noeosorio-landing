@@ -194,16 +194,20 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   const eye = new Vector3(), look = new Vector3(), tmp = new Vector3()
   function placeCamera() {
     // Hero, then the two moments (galaxy to the left on desktop, a little up on the phone, so a card has room), then the closing.
-    const e1 = smooth(clamp((progress - 0.12) / 0.08)), f = smooth(clamp((progress - 0.42) / 0.08)), e2 = smooth(clamp((progress - 0.84) / 0.08))
+    // With reduced motion the camera does not travel: it cuts between the three set-ups, and never drifts.
+    const e1 = opts.reduce ? (progress >= 0.16 ? 1 : 0) : smooth(clamp((progress - 0.12) / 0.08))
+    const f = opts.reduce ? e1 : smooth(clamp((progress - 0.42) / 0.08))
+    const e2 = opts.reduce ? (progress >= 0.88 ? 1 : 0) : smooth(clamp((progress - 0.84) / 0.08))
     camera.fov = portrait ? 58 : 42
-    const k = (portrait ? 0.98 : 1.08) * (1 + 0.1 * e2) // a little room at the sides for the names; a small pull back at the end
+    // On the phone layout the ring fills about 92% of the width on a phone, and a tablet or a small landscape window sits closer, up to what fits in height.
+    const k = (portrait ? clamp(Math.min(0.98, 0.484 / (W / H)), 0.62, 1.05) : 1.08) * (1 + 0.1 * e2) // a little room at the sides for the names; a small pull back at the end
     const D = portrait ? [0, 600 * k, 1350 * k] : [0, 470 * k, 960 * k]
     const a = (-0.18 * e1 - 0.12 * f) * (1 - e2)
     eye.set(D[0] * Math.cos(a) + D[2] * Math.sin(a), D[1], -D[0] * Math.sin(a) + D[2] * Math.cos(a))
     look.set(0, portrait ? 150 : 0, 0)
     camera.position.copy(eye); camera.lookAt(look)
     // The galaxy sits right of the words on desktop, centered under them on the phone.
-    if (portrait) camera.setViewOffset(W, H, 0, H * 0.07 * e1 * (1 - e2), W, H)
+    if (portrait) camera.setViewOffset(W, H, 0, H * 0.15 * e1 * (1 - e2), W, H)
     else camera.setViewOffset(W, H, W * (-0.19 + 0.31 * e1) * (1 - e2), -H * 0.15 * e2, W, H)
     camera.aspect = W / H
     camera.updateProjectionMatrix()

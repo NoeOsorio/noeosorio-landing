@@ -25,7 +25,7 @@ function bez(x1: number, y1: number, x2: number, y2: number) {
     return Y(t)
   }
 }
-const EO = bez(0.23, 1, 0.32, 1)
+const EO = bez(0.23, 1, 0.32, 1), EIO = bez(0.77, 0, 0.175, 1)
 
 // Where the story's beats sit on the track (0..1). The hero rests first, then each moment dwells, then the closing.
 const B = {
@@ -35,7 +35,9 @@ const B = {
   end: [.88, .95] as const, namesEnd: .84,
 }
 // Phone layout is the same query the stylesheet uses, so the scene and the CSS never disagree.
-const POR_Q = '(max-width: 760px), (max-aspect-ratio: 1/1)'
+const POR_Q = '(max-width: 760px), (max-aspect-ratio: 1/1), (max-width: 1100px)'
+// Stands in for the canvas when WebGL is not there: the hero, drawn by scripts/porter-still.mjs.
+const STILL_D = '/projects/porter-galaxy/still-d.webp', STILL_M = '/projects/porter-galaxy/still-m.webp'
 
 function rng(seed: number) { let s = seed; return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296 } }
 
@@ -48,7 +50,6 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   const { signal } = ac
   const C = COPY[lang]
   let disposed = false
-  root.classList.toggle('rm', reduce)
 
   // ---------- Writes that skip what did not change ----------
   const last = new WeakMap<Element, Record<string, string>>()
@@ -83,8 +84,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     <p class="mini"><span>${POD}</span><span><b class="rs">7</b> ${C.card.fail.restartsUnit}</span></p></div>
   <div class="intro"><p class="nm">Porter Galaxy</p><h1>${C.head}</h1><p class="meta"><span>${C.price}, ${C.note.toLowerCase()}</span><span class="pl"><svg viewBox="0 0 24 24" aria-hidden="true">${icon.k8s}</svg>Kubernetes</span><span class="pl"><svg viewBox="0 0 24 24" aria-hidden="true">${icon.web}</svg>Web</span></p><a class="gbtn" href="${REPO}" target="_blank" rel="noopener">${C.cta}</a></div>
   <div class="end"><h2>${C.price}</h2><p>${C.plat}</p><a class="gbtn" href="${REPO}" target="_blank" rel="noopener">${C.cta}</a></div>
-</div></div>
-<section class="rmcta"><div class="in"><h2>${C.price}</h2><p>${C.plat}</p><a class="gbtn" href="${REPO}" target="_blank" rel="noopener">${C.cta}</a></div></section>`
+</div></div>`
   const q = <E extends Element>(s: string) => root.querySelector(s) as E
   const el = {
     track: q<HTMLElement>('.track'), stage: q<HTMLElement>('.stage'), stars: q<HTMLCanvasElement>('.stars'), gl: q<HTMLCanvasElement>('.gl'),
@@ -103,6 +103,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   }
 
   let scene: GalaxyScene | null = null
+  let still: HTMLImageElement | null = null // the no-WebGL fallback: a picture of the hero, under the same cards
   let raf = 0, sizeRaf = 0, prev = 0
   let target = 0, ps = 0
   let vw = innerWidth, vh = innerHeight, top = 0, range = 1, por = false
@@ -143,13 +144,19 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
         box[k] = { l, t, w, h }
       }
     })
+    if (still) { const s = por ? STILL_M : STILL_D; if (!still.src.endsWith(s)) still.src = s }
     scene?.resize(vw, vh, por)
   }
 
   // ---------- The frame ----------
-  function placeNames(p: number) {
+  // A cluster point as CSS pixels, and the length of a 3D radius there, so labels and lines can stay clear of a Pod.
+  const radiusPx = (tg: Vec3, r3: number) => { const a = scene!.project(tg), b = scene!.project([tg[0] + r3, tg[1], tg[2]]); return Math.hypot(b.x - a.x, b.y - a.y) }
+  // The failing Pod's disc, in cluster units: it grows while it fails, as the scene draws it.
+  const podRadius = (fail: number, rec: number) => 4.2 * (1 + 2.6 * fail - 1.3 * fail * rec)
+
+  function placeNames(p: number, lab: { t: number; edge: number }) {
     if (!scene) return
-    const out = reduce ? 0 : S(p, B.namesOut[0], B.namesOut[1])
+    const out = S(p, B.namesOut[0], B.namesOut[1])
     names.forEach((n) => {
       const pt = scene!.project(n.a)
       let x: number, y: number
@@ -161,7 +168,11 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
         x = pt.x - n.w / 2; y = pt.y - n.h / 2
       }
       // After the hero only the names the moments talk about stay; on the phone that is also all the room there is.
-      if (n.id === 'payments') y += 16 // clear of the Pod that fails just above it
+      if (n.id === 'payments') {
+        y += 16
+        // While a card points into this group, the name steps aside to the left of the line or the Pod it points at.
+        if (lab.t > 0) x += Math.min(0, lab.edge - n.w - x) * lab.t
+      }
       const keep = n.kind === 'hub' || n.id === 'payments'
       put(n.el, 'transform', `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0)`)
       put(n.el, 'opacity', (keep ? 1 : 1 - out).toFixed(3))
@@ -169,53 +180,77 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     })
   }
 
-  // A tie line from a card to its target. Desktop: out of the card's left edge, level, then a short diagonal. Phone: up from the card's top.
-  function tie(path: SVGPathElement, b: Box, tg: Vec3, draw: number) {
-    const pt = scene!.project(tg)
-    let d: string
-    if (por) { const cx = cl(pt.x, b.l + 24, b.l + b.w - 24); d = `M${cx.toFixed(1)} ${b.t}L${pt.x.toFixed(1)} ${pt.y.toFixed(1)}` }
-    else { const y0 = b.t + b.h / 2, bx = Math.min(b.l - 24, pt.x + 90); d = `M${b.l} ${y0}H${bx.toFixed(1)}L${pt.x.toFixed(1)} ${pt.y.toFixed(1)}` }
-    putAttr(path, 'd', d)
-    put(path, 'opacity', draw > 0 ? '1' : '0')
-    put(path, 'strokeDashoffset', (1 - draw).toFixed(3))
+  // A tie line from a card to its target, ending at the target's edge. Desktop: out of the card's left edge, level, then a short
+  // diagonal. Phone: up from the card's top. With reduced motion it only fades.
+  function tie(path: SVGPathElement, b: Box, tg: Vec3, draw: number, r3: number) {
+    const pt = scene!.project(tg), r = (r3 ? radiusPx(tg, r3) : 0) + 3
+    let sx: number, sy: number, mx = 0, my = 0
+    if (por) { sx = cl(pt.x, b.l + 24, b.l + b.w - 24); sy = b.t; mx = sx; my = sy }
+    else { sy = b.t + b.h / 2; mx = Math.min(b.l - 24, pt.x + 90); my = sy; sx = b.l }
+    const dx = pt.x - mx, dy = pt.y - my, len = Math.hypot(dx, dy) || 1
+    const ex = pt.x - (dx / len) * r, ey = pt.y - (dy / len) * r
+    putAttr(path, 'd', por ? `M${sx.toFixed(1)} ${sy.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}` : `M${sx} ${sy}H${mx.toFixed(1)}L${ex.toFixed(1)} ${ey.toFixed(1)}`)
+    put(path, 'opacity', reduce ? draw.toFixed(3) : draw > 0 ? '1' : '0')
+    put(path, 'strokeDashoffset', reduce ? '0' : (1 - draw).toFixed(3))
+  }
+
+  // The still follows the same camera story as the scene (mirrors scene.ts), with a transform only.
+  function stillPose(p: number) {
+    const e1 = reduce ? (p >= .16 ? 1 : 0) : EIO(S(p, .12, .2)), e2 = reduce ? (p >= .88 ? 1 : 0) : EIO(S(p, .84, .92))
+    const tx = por ? 0 : vw * (-(-.19 + .31 * e1) * (1 - e2) - .19), ty = por ? -vh * .15 * e1 * (1 - e2) : vh * .15 * e2
+    return `translate3d(${tx.toFixed(1)}px,${ty.toFixed(1)}px,0) scale(${(1 / (1 + .1 * e2)).toFixed(4)})`
   }
 
   function frame(p: number) {
-    const io = reduce ? 0 : S(p, .004, .04)
+    const io = S(p, .004, .04)
     put(el.intro, 'opacity', (1 - io).toFixed(3)); put(el.intro, 'visibility', io >= 1 ? 'hidden' : 'visible')
-    el.names.classList.toggle('on', !!scene && (reduce || p < B.namesEnd))
-    const eo = reduce ? 0 : EO(S(p, B.end[0], B.end[1]))
+    el.names.classList.toggle('on', !!scene && p < B.namesEnd)
+    const eo = EO(S(p, B.end[0], B.end[1]))
     put(el.end, 'opacity', eo.toFixed(3)); put(el.end, 'visibility', eo > 0 ? 'visible' : 'hidden')
-    put(el.end, 'transform', `translate3d(-50%,${((1 - eo) * 12).toFixed(1)}px,0)`)
-    if (!scene) return
+    put(el.end, 'transform', `translate3d(-50%,${reduce ? '0' : ((1 - eo) * 12).toFixed(1)}px,0)`)
     // The moments: the path lights up, then one Pod fails (the rest step back) and recovers.
     const T = B.traffic, F = B.fail
     const lit = EO(S(p, ...T.lit)) * (1 - S(p, ...T.litOut))
     const rec = S(p, ...F.recover), fail = S(p, ...F.fail) * (1 - S(p, ...F.off))
-    scene.setMoment({ lit: reduce ? 0 : lit, fail: reduce ? 0 : fail, recover: reduce ? 0 : rec, dim: reduce ? 0 : S(p, ...F.fail) * (1 - rec) })
-    scene.setProgress(p)
-    placeNames(p)
-    // Cards come in with their moment (ease-out, from a small rise) and leave over a shorter stretch.
-    const in1 = reduce ? 0 : EO(S(p, ...T.card)) * (1 - S(p, ...T.cardOut))
-    const in2 = reduce ? 0 : EO(S(p, ...F.card)) * (1 - S(p, ...F.cardOut))
-    put(el.live, 'opacity', in1.toFixed(3)); put(el.live, 'visibility', in1 > 0 ? 'visible' : 'hidden')
-    put(el.live, 'transform', `translate3d(0,${((1 - in1) * 12).toFixed(1)}px,0)`)
-    put(el.fail, 'opacity', in2.toFixed(3)); put(el.fail, 'visibility', in2 > 0 ? 'visible' : 'hidden')
-    put(el.fail, 'transform', `translate3d(0,${((1 - in2) * 12).toFixed(1)}px,0)`)
-    if (in1 > 0) tie(el.tieL, box.live, scene.targets.traffic, in1); else put(el.tieL, 'opacity', '0')
-    if (in2 > 0) tie(el.tieF, box.fail, scene.targets.failing, in2); else put(el.tieF, 'opacity', '0')
+    // Cards come in with their moment (ease-out, from a small rise) and leave over a shorter stretch. With reduced motion: opacity only.
+    const in1 = EO(S(p, ...T.card)) * (1 - S(p, ...T.cardOut))
+    const in2 = EO(S(p, ...F.card)) * (1 - S(p, ...F.cardOut))
+    const rise = (v: number) => `translate3d(0,${reduce ? '0' : ((1 - v) * 12).toFixed(1)}px,0)`
+    put(el.live, 'opacity', in1.toFixed(3)); put(el.live, 'visibility', in1 > 0 ? 'visible' : 'hidden'); put(el.live, 'transform', rise(in1))
+    put(el.fail, 'opacity', in2.toFixed(3)); put(el.fail, 'visibility', in2 > 0 ? 'visible' : 'hidden'); put(el.fail, 'transform', rise(in2))
     // The failing card flips to Running when the Pod recovers.
     const run = rec > .5
     if (run !== running) {
       running = run
       el.fail.classList.toggle('ok', run)
+      el.tieF.classList.toggle('ok', run)
       el.ebt.textContent = run ? C.card.fail.running : C.card.fail.eyebrow
       el.rs.forEach((n) => { n.textContent = run ? '8' : '7' })
     }
+    if (still) put(still, 'transform', stillPose(p))
+    if (!scene) { put(el.tieL, 'opacity', '0'); put(el.tieF, 'opacity', '0'); return }
+    scene.setMoment({ lit, fail, recover: rec, dim: S(p, ...F.fail) * (1 - rec) })
+    scene.setProgress(p)
+    const pr = podRadius(fail, rec)
+    // The PAYMENTS name steps left of whatever the active card points at (the failing Pod, or on the phone the lit path).
+    const lab = { t: 0, edge: 0 }
+    if (por) {
+      const onFail = in2 >= in1
+      lab.t = Math.max(in1, in2)
+      lab.edge = scene.project(onFail ? scene.targets.failing : scene.targets.traffic).x - 16 - (onFail ? radiusPx(scene.targets.failing, pr) : 0)
+    } else {
+      lab.t = in2
+      lab.edge = scene.project(scene.targets.failing).x - radiusPx(scene.targets.failing, pr) - 12
+    }
+    placeNames(p, lab)
+    if (in1 > 0) tie(el.tieL, box.live, scene.targets.traffic, in1, 0); else put(el.tieL, 'opacity', '0')
+    if (in2 > 0) tie(el.tieF, box.fail, scene.targets.failing, in2, pr); else put(el.tieF, 'opacity', '0')
+    // With no loop running (reduced motion) a changed frame has to be drawn by hand.
+    if (reduce) scene.renderOnce()
   }
 
   // ---------- One rAF, one damped scroll value ----------
-  function readScroll() { target = reduce ? 0 : cl((scrollY - top) / range) }
+  function readScroll() { target = cl((scrollY - top) / range) }
   function tick(now: number) {
     raf = 0
     const dt = Math.min(64, now - prev)
@@ -229,15 +264,19 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   function kick() {
     if (disposed) return
     readScroll()
-    if (reduce) { ps = target; frame(ps); return }
+    if (reduce) {
+      // No damping with reduced motion: the story follows the scroll one to one, once per frame.
+      if (!raf) raf = requestAnimationFrame(() => { raf = 0; ps = target; frame(ps) })
+      return
+    }
     if (raf) return
     root.classList.add('moving')
     prev = performance.now()
     raf = requestAnimationFrame(tick)
   }
-  if (!reduce) addEventListener('scroll', kick, { passive: true, signal })
+  addEventListener('scroll', kick, { passive: true, signal })
 
-  // Resize: only a real change rebuilds what depends on it; the small height changes of a phone's address bar do not.
+  // Resize and rotation: only a real change rebuilds what depends on it; the small height changes of a phone's address bar do not.
   let sizeW = innerWidth, sizeH = innerHeight
   addEventListener('resize', () => {
     if (sizeRaf) return
@@ -255,6 +294,19 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     if (!scene) return
     if (inView && !document.hidden) scene.start(); else scene.stop()
   }
+  // No WebGL, or the scene could not load: a still of the hero stands in, with the same cards over it.
+  function showStill() {
+    if (still || disposed) return
+    scene?.dispose(); scene = null
+    names = []; el.names.replaceChildren(); el.names.classList.remove('on')
+    el.gl.style.display = 'none'
+    const img = new Image()
+    img.className = 'still'; img.alt = ''; img.decoding = 'async'; img.setAttribute('aria-hidden', 'true')
+    still = img
+    img.src = por ? STILL_M : STILL_D
+    el.stage.insertBefore(img, el.gl)
+    readScroll(); ps = target; frame(ps)
+  }
   stars(); layout(); readScroll(); ps = target; frame(ps)
   document.fonts.ready.then(() => { if (!disposed) { layout(); frame(ps) } })
 
@@ -264,10 +316,11 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
       por = matchMedia(POR_Q).matches
       scene = createScene(el.gl, { portrait: por, reduce })
     } catch {
-      // No WebGL: the night stays and the names stay hidden. The still-image fallback comes in a later slice.
       scene = null
+      showStill()
       return
     }
+    el.gl.addEventListener('webglcontextlost', (e) => { e.preventDefault(); showStill() }, { signal })
     buildNames(scene.anchors)
     layout()
     readScroll(); ps = target
@@ -279,7 +332,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     signal.addEventListener('abort', () => io.disconnect())
     document.addEventListener('visibilitychange', gate, { signal })
     gate()
-  }).catch(() => { /* the chunk did not load: the words stay */ })
+  }).catch(() => showStill())
 
   // ---------- Entrance ----------
   const flight = first && !reduce ? takeFlight('porter-galaxy') : null
@@ -299,7 +352,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     cancelAnimationFrame(raf); cancelAnimationFrame(sizeRaf)
     root.getAnimations({ subtree: true }).forEach((a) => a.cancel())
     scene?.dispose(); scene = null
-    root.classList.remove('rm', 'moving')
+    root.classList.remove('moving')
     root.replaceChildren()
   }
 }
