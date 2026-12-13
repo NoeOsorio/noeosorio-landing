@@ -232,7 +232,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     // With reduced motion the camera does not travel: it cuts between the three set-ups, and never drifts.
     const e1 = opts.reduce ? (progress >= 0.12 ? 1 : 0) : smooth(clamp((progress - 0.08) / 0.08))
     const f = opts.reduce ? e1 : smooth(clamp((progress - 0.38) / 0.08))
-    const e2 = opts.reduce ? (progress >= 0.84 ? 1 : 0) : smooth(clamp((progress - 0.8) / 0.08))
+    const e2 = opts.reduce ? (progress >= 0.82 ? 1 : 0) : smooth(clamp((progress - 0.78) / 0.08))
     gSpin = opts.reduce ? 0 : 1 - e1 * (1 - e2)
     camera.fov = portrait ? 58 : 42
     // On the phone layout the ring fills about 92% of the width on a phone, and a tablet or a small landscape window sits closer, up to what fits in height.

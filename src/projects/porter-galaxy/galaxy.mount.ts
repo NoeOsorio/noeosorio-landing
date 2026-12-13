@@ -32,7 +32,7 @@ const B = {
   hero: .08, namesOut: [.06, .12] as const,
   traffic: { lit: [.10, .18] as const, card: [.12, .17] as const, litOut: [.36, .40] as const, cardOut: [.37, .39] as const },
   fail: { fail: [.38, .44] as const, card: [.39, .44] as const, recover: [.62, .66] as const, cardOut: [.76, .78] as const, off: [.78, .82] as const },
-  end: [.82, .90] as const, namesEnd: .78,
+  end: [.87, .94] as const, namesEnd: .76,
 }
 // Phone layout is the same query the stylesheet uses, so the scene and the CSS never disagree.
 const POR_Q = '(max-width: 760px), (max-aspect-ratio: 1/1), (max-width: 1100px)'
@@ -192,6 +192,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     // No name may sit on the Internet to Ingress line, nor (while the traffic card shows) on the lit line down to payments-api.
     const obst: number[][] = [...segs]
     if (hubs.length === 2) obst.push([hubs[0].pt.x, hubs[0].pt.y, hubs[1].pt.x, hubs[1].pt.y])
+    const idxNear = (pt: { x: number; y: number }) => { const r: number[] = []; ptsPx.forEach((q, i) => { if (Math.hypot(q.x - pt.x, q.y - pt.y) < 90) r.push(i) }); return r }
     const tagPts = tags.map((t) => ({ t, pt: scene!.project(t.key === 'traffic' ? scene!.targets.traffic : scene!.targets.failing), a: t.key === 'traffic' ? st.in1 : st.in2 }))
     const trafficPt = tagPts[0] ? tagPts[0].pt : null
     if (trafficPt && hubs.length === 2 && st.in1 > 0) obst.push([hubs[1].pt.x, hubs[1].pt.y, trafficPt.x, trafficPt.y])
@@ -201,7 +202,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     // Cluster centres, once: the fan of lines out of Ingress runs to them, so no hub name sits in the fan.
     const cen = groupIdx.map((idx) => { let x = 0, y = 0; idx.forEach((i) => { x += ptsPx[i].x; y += ptsPx[i].y }); return { x: x / (idx.length || 1), y: y / (idx.length || 1) } })
     if (hubs.length === 2) cen.forEach((cn) => obst.push([hubs[1].pt.x, hubs[1].pt.y, cn.x, cn.y]))
-    const free = (r: Rect) => !(r.x0 < 6 || r.x1 > vw - 6 || r.y0 < 70 || r.y1 > vh - 6) && !taken.some((t) => rectsHit(r, t)) && !ptsPx.some((q) => inRect(q.x, q.y, r)) &&
+    const free = (r: Rect, e = 6) => !(r.x0 < e || r.x1 > vw - e || r.y0 < 70 || r.y1 > vh - e) && !taken.some((t) => rectsHit(r, t)) && !ptsPx.some((q) => inRect(q.x, q.y, r)) &&
       !obst.some((sg) => { const l = Math.hypot(sg[2] - sg[0], sg[3] - sg[1]), c = Math.max(2, Math.ceil(l / 6)); for (let t = 0; t <= c; t++) { if (inRect(sg[0] + (sg[2] - sg[0]) * t / c, sg[1] + (sg[3] - sg[1]) * t / c, r)) return true } return false })
     // Beside its node: Internet to its right; Ingress above and to its left, out of the fan below it. Other sides when the ring is turned.
     hubs.forEach(({ n, pt }) => {
@@ -218,13 +219,18 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     })
     // Names for what a card points at: up and to the right of the node with a 16px gap, or the free side nearest to that.
     tagPts.forEach(({ t, pt, a }) => {
+      // The lines that run into the target from Ingress, from the group's own nodes nearby, are not for a name to sit on either.
+      const fan: number[][] = []
+      if (hubs.length === 2) idxNear(pt).forEach((i) => fan.push([hubs[1].pt.x, hubs[1].pt.y, ptsPx[i].x, ptsPx[i].y]))
+      obst.push(...fan)
       const g = (t.key === 'failing' ? radiusPx(scene!.targets.failing, st.pr) : radiusPx(scene!.targets.traffic, SERVICE_R)) + 16
       const o = [[g, -t.h - g * .45], [-t.w - g, -t.h - g * .45], [g, g * .35], [-t.w - g, g * .35], [g, -t.h / 2], [-t.w - g, -t.h / 2], [-t.w / 2, -t.h - g], [-t.w / 2, g]]
       // Each side is tried as it falls, then shifted in from the screen edge, so a name is never cut.
-      const fit = (d: number[]) => [cl(pt.x + d[0], 6, vw - t.w - 6) - pt.x, d[1]]
+      const fit = (d: number[]) => [cl(pt.x + d[0], 16, vw - t.w - 16) - pt.x, d[1]]
       o.push(...o.map(fit))
-      let at = fit(o[0])
-      for (const d of o) { if (free({ x0: pt.x + d[0] - 3, y0: pt.y + d[1] - 3, x1: pt.x + d[0] + t.w + 3, y1: pt.y + d[1] + t.h + 3 })) { at = d; break } }
+      let at = fit([-t.w - 12, g * .4]) // nowhere clear: under and left of the node, off the line that leaves it, on the dark halo
+      for (const d of o) { if (free({ x0: pt.x + d[0] - 3, y0: pt.y + d[1] - 3, x1: pt.x + d[0] + t.w + 3, y1: pt.y + d[1] + t.h + 3 }, 16)) { at = d; break } }
+      obst.length -= fan.length
       put(t.el, 'transform', `translate3d(${(pt.x + at[0]).toFixed(1)}px,${(pt.y + at[1]).toFixed(1)}px,0)`)
       put(t.el, 'opacity', a.toFixed(3))
       put(t.el, 'visibility', pt.visible && a > 0 ? 'visible' : 'hidden')
@@ -324,7 +330,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
 
   // The still follows the same camera story as the scene (mirrors scene.ts, same POSE), with a transform only.
   function stillPose(p: number) {
-    const e1 = reduce ? (p >= .12 ? 1 : 0) : EIO(S(p, .08, .16)), e2 = reduce ? (p >= .84 ? 1 : 0) : EIO(S(p, .8, .88))
+    const e1 = reduce ? (p >= .12 ? 1 : 0) : EIO(S(p, .08, .16)), e2 = reduce ? (p >= .82 ? 1 : 0) : EIO(S(p, .78, .86))
     let tx = 0, ty = 0
     if (por) { const P = POSE.portrait, mm = P.m + cl((vw / vh - 0.5) * 0.32, 0, 0.1); ty = -vh * ((P.h * (1 - e1) + mm * e1) * (1 - e2) + P.c * e2 - P.h) }
     else { const P = POSE.desktop; tx = -vw * ((P.hx + (P.mx - P.hx) * e1) * (1 - e2) - P.hx); ty = -vh * ((P.hy * (1 - e2) + P.cy * e2) - P.hy) }
