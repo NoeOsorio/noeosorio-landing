@@ -70,8 +70,9 @@ This file is ported from the app's `NodeInstances.tsx`, `EdgeSegments.tsx` and `
 - **Failing Pod**: per-instance attributes for color, radius and blink, patched in place. The blink and pulse are uniforms driven by time, as in the app.
 - **Camera**: one perspective camera on a fixed orbit around the galaxy's center. Scroll drives only a small orbit angle and a gentle screen offset, through `setViewOffset`, so the galaxy sits right of the words on desktop and centered under them on the phone. There is never a zoom into one area (FR-003).
 - **Renderer**:
-  - `antialias: true`, `alpha: true`. The page's night stays a CSS background, so the canvas never paints the sky.
-  - DPR capped at 2.
+  - `alpha: true`. The page's night stays a CSS background, so the canvas never paints the sky.
+  - DPR capped at 2. Antialias stays on only when DPR is below 2; at higher density the pixels already hide the edges, and MSAA buffers cost memory on iOS.
+  - A faint "ring light" layer under each namespace group brings back the soft haze the approved stills had (they used a low bloom). It is compared side by side with Paper in slice 1. A half-resolution bloom is the fallback if it reads flatter, with its memory counted (see research.md).
   - The canvas is sized to the sticky stage.
   - The loop runs only while the stage is on screen and the tab is visible (IntersectionObserver plus `visibilitychange`).
   - On cleanup it calls `dispose()` on every geometry and material, then `renderer.dispose()` and `forceContextLoss()`.
@@ -131,6 +132,8 @@ The track shrinks from 14 screens to about 6, because there is less story.
 - **`src/projects/porter-galaxy/index.ts`**: the comment is updated. The meta is unchanged.
 - **`src/projects/porter-galaxy/assets/`**: the 12 recording and poster files are deleted. `still-d.webp` and `still-m.webp` are added.
 - **`scripts/porter-still.mjs`**: new. Renders the two fallback stills headless from `cluster.ts` and `scene.ts`.
+- **`scripts/perf/layer-peak.mjs`**: brought over from branch noe-558-passport-mobile, unchanged.
+- **`public/og/porter-galaxy.png`**: regenerated from the new hero still if the current one shows the old recording or window.
 
 Not touched: the home, the wallet, `registry.ts`, `routes.tsx`, `ProjectShell.tsx`, `cardFlight.ts` and other pages.
 
@@ -151,7 +154,11 @@ No keys, no data writes, no new permissions and no spending. The only outward-fa
 2. **Frames vs. Paper**: Playwright screenshots of hero, live traffic, failing Pod (red and recovered) and closing at 1440×900, 768×1024 and 390×844, in Chromium and WebKit. They are compared side by side with the Paper frames.
 3. **Motion is visible**: a 5-second recording of the hero without scrolling, plus a full scroll recording at each size. Check with the question "would anyone say nothing moves?".
 4. **Reduced motion and no-WebGL**: screenshots with `prefers-reduced-motion: reduce`, and with WebGL disabled.
-5. **Memory**: iPhone-size WebKit run at 390×844, DPR 3. Use the same layer-memory method as PR 14 (method requested from the session that measured it). Must be 250 MB or less.
+5. **Memory**:
+   - Run `scripts/perf/layer-peak.mjs` (brought over from noe-558-passport-mobile) on production and on this branch, in the same run with the same Chromium build.
+   - Add the WebGL drawing buffer, which LayerTree does not count.
+   - The page must stay at or under the home's production peak in that run.
+   - Then walk the page in Safari on Noe's iPhone. This needs Noe.
 6. **Independent reviewers** (subagents that did not build it, given the outputs and the spec's bar, not our conclusion):
    - Clarity for someone who does not know Kubernetes (SC-002).
    - "Live or capture?" on a 5-second hero (SC-001).
