@@ -233,8 +233,8 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
       obst.length -= fan.length
       put(t.el, 'transform', `translate3d(${(pt.x + at[0]).toFixed(1)}px,${(pt.y + at[1]).toFixed(1)}px,0)`)
       put(t.el, 'opacity', a.toFixed(3))
-      put(t.el, 'visibility', pt.visible && a > 0 ? 'visible' : 'hidden')
-      if (a > 0) taken.push({ x0: pt.x + at[0] - 12, y0: pt.y + at[1] - 12, x1: pt.x + at[0] + t.w + 12, y1: pt.y + at[1] + t.h + 12 })
+      put(t.el, 'visibility', pt.visible && a > 0 && !por ? 'visible' : 'hidden')
+      if (a > 0 && !por) taken.push({ x0: pt.x + at[0] - 12, y0: pt.y + at[1] - 12, x1: pt.x + at[0] + t.w + 12, y1: pt.y + at[1] + t.h + 12 })
     })
     names.forEach((n) => {
       if (n.kind !== 'ns') return
@@ -258,15 +258,22 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
         idx.forEach((i) => { m = Math.max(m, (ptsPx[i].x - cx) * ux + (ptsPx[i].y - cy) * uy) })
         const sup = Math.abs(ux) * n.w / 2 + Math.abs(uy) * n.h / 2
         const ex = cx + ux * (m + 14 + sup), ey = cy + uy * (m + 14 + sup)
-        const r: Rect = { x0: ex - n.w / 2 - 3, y0: ey - n.h / 2 - 3, x1: ex + n.w / 2 + 3, y1: ey + n.h / 2 + 3 }
+        const pd = keep ? 12 : 3 // PAYMENTS stays 12px off the red Pod and its line
+        const r: Rect = { x0: ex - n.w / 2 - pd, y0: ey - n.h / 2 - pd, x1: ex + n.w / 2 + pd, y1: ey + n.h / 2 + pd }
         if (!fallback) fallback = r
         if (!free(r)) continue
         best = r
       }
+      // Nowhere clear next to a Pod and its line: left of the line, just below the Pod, 12px off both.
+      const tg = [...segs].reverse().find((sg) => sg.length > 6)
+      if (!best && keep && tg) {
+        const w = n.w + 24, h = n.h + 24, x1 = tg[4] - 12, y0 = tg[5] + tg[6] + 6
+        fallback = { x0: x1 - w, y0, x1, y1: y0 + h }
+      }
       let r = best || fallback!
       if (!best) { const w = r.x1 - r.x0, dx = cl(r.x0, 6, vw - w - 6) - r.x0; r = { x0: r.x0 + dx, x1: r.x1 + dx, y0: r.y0, y1: r.y1 } }
       taken.push(r)
-      put(n.el, 'transform', `translate3d(${(r.x0 + 3).toFixed(1)}px,${(r.y0 + 3).toFixed(1)}px,0)`)
+      put(n.el, 'transform', `translate3d(${((r.x0 + r.x1 - n.w) / 2).toFixed(1)}px,${((r.y0 + r.y1 - n.h) / 2).toFixed(1)}px,0)`)
       put(n.el, 'visibility', 'visible')
     })
   }
