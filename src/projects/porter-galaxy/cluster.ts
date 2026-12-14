@@ -8,7 +8,7 @@ export interface ClusterNode { id: number; kind: Kind; ns: number; pos: Vec3; si
 export interface ClusterLine { from: number; to: number; color: string; active: boolean }
 
 // The app's own palette. `body` is the disc, `halo` the darker tone of its glow.
-export const PALETTE: Record<Kind | 'failing', { body: string; halo: string }> = {
+export const PALETTE: Record<Kind | 'failing' | 'pending', { body: string; halo: string }> = {
   internet: { body: '#00d4ff', halo: '#0088dd' },
   lb: { body: '#f472b6', halo: '#ec4899' },
   ingress: { body: '#a78bfa', halo: '#7c3aed' },
@@ -16,6 +16,7 @@ export const PALETTE: Record<Kind | 'failing', { body: string; halo: string }> =
   workload: { body: '#fb923c', halo: '#ea580c' },
   pod: { body: '#5bffb0', halo: '#00cc66' },
   failing: { body: '#ff4d4d', halo: '#ff2020' },
+  pending: { body: '#fde68a', halo: '#f59e0b' },
 }
 
 export const NS_NAMES = ['shop', 'auth', 'search', 'data', 'payments', 'media', 'monitoring', 'mail'] as const
