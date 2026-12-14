@@ -6,9 +6,10 @@ import type { Vec3 } from './cluster'
 import type { GalaxyScene } from './scene'
 import './galaxy.css'
 
-// The scroll story of Porter Galaxy: a tall track, a sticky stage, and the galaxy of a simulated cluster drawn live in WebGL on the stage.
-// One rAF drives one damped scroll value and stops when it settles. Layout is read on load and on resize; the frame loop only writes
-// transform, opacity and visibility. The words and names render at once; the scene (and three with it) loads after, from a lazy import.
+// The story of Porter Galaxy: four scenes, one screen each (native scroll snap), a sticky stage, and the galaxy of a simulated cluster
+// drawn live in WebGL on the stage. Arriving at a scene plays its transition by time (one rAF tween of the story value, stopped at the end).
+// Layout is read on load and on resize; the frame only writes transform, opacity and visibility. The words and names render at once;
+// the scene (and three with it) loads after, from a lazy import.
 
 const cl = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x))
 const S = (p: number, a: number, b: number) => cl((p - a) / (b - a))
@@ -41,12 +42,17 @@ const STILL_D = '/projects/porter-galaxy/still-d.webp', STILL_M = '/projects/por
 
 function rng(seed: number) { let s = seed; return () => { s = (s * 1664525 + 1013904223) % 4294967296; return s / 4294967296 } }
 
-const TRACK_SCREENS = 5
+const SCENES = 4
+// Where the story rests in each scene: hero, traffic, failing (red), closing. The failing scene then recovers by itself to FAIL_OK.
+const REST = [0, .25, .52, 1] as const
+const FAIL_OK = .70
+const TWEEN_MS = 900, HOLD_MS = 1800
 
 interface NameBox { el: HTMLElement; a: Vec3; kind: 'hub' | 'ns'; id: string; w: number; h: number }
 
 export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce }) => {
   const ac = new AbortController()
+  document.documentElement.classList.add('pg-snap')
   const { signal } = ac
   const C = COPY[lang]
   let disposed = false
@@ -87,10 +93,10 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     <p class="mini"><span>${POD}</span><span><b class="rs">7</b> ${C.card.fail.restartsUnit}</span></p></div>
   <div class="intro"><p class="nm">Porter Galaxy</p><h1>${C.head}</h1><p class="meta"><span>${C.price}, ${C.note.toLowerCase()}</span><span class="pl"><svg viewBox="0 0 24 24" aria-hidden="true">${icon.k8s}</svg>Kubernetes</span><span class="pl"><svg viewBox="0 0 24 24" aria-hidden="true">${icon.web}</svg>Web</span></p><a class="gbtn" href="${REPO}" target="_blank" rel="noopener">${C.cta}</a></div>
   <div class="end"><h2>${C.price}</h2><p>${C.plat}</p><a class="gbtn" href="${REPO}" target="_blank" rel="noopener">${C.cta}</a></div>
-</div></div>`
+</div>${'<div class="snap" aria-hidden="true"></div>'.repeat(SCENES)}</div>`
   const q = <E extends Element>(s: string) => root.querySelector(s) as E
   const el = {
-    track: q<HTMLElement>('.track'), stage: q<HTMLElement>('.stage'), stars: q<HTMLCanvasElement>('.stars'), gl: q<HTMLCanvasElement>('.gl'),
+    track: q<HTMLElement>('.track'), world: q<HTMLElement>('.world'), snaps: [...root.querySelectorAll<HTMLElement>('.snap')], stage: q<HTMLElement>('.stage'), stars: q<HTMLCanvasElement>('.stars'), gl: q<HTMLCanvasElement>('.gl'),
     names: q<HTMLElement>('.names'), intro: q<HTMLElement>('.intro'), end: q<HTMLElement>('.end'),
     live: q<HTMLElement>('.card.live'), fail: q<HTMLElement>('.card.fail'), tieL: q<SVGPathElement>('.tie.live'), tieF: q<SVGPathElement>('.tie.fail'), ringL: q<SVGCircleElement>('.ring.live'), ringF: q<SVGCircleElement>('.ring.fail'),
     gradL: q<SVGLinearGradientElement>('.grad.live'), gradF: q<SVGLinearGradientElement>('.grad.fail'),
@@ -115,9 +121,11 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   let scene: GalaxyScene | null = null
   let create: typeof import('./scene').createScene | null = null
   let still: HTMLImageElement | null = null // the no-WebGL fallback: a picture of the hero, under the same cards
-  let raf = 0, sizeRaf = 0, prev = 0, idleT = 0, smallT = 0
-  let target = 0, ps = 0
-  let vw = innerWidth, vh = innerHeight, top = 0, range = 1, por = false
+  let raf = 0, sizeRaf = 0, idleT = 0, smallT = 0, holdT = 0
+  // The scene we are in, the story value now, where it is heading, and the tween between (all by time, never by scroll distance).
+  let idx = -1, ps = 0, goal = 0
+  let tw: { from: number; to: number; t0: number } | null = null
+  let vw = innerWidth, vh = innerHeight, top = 0, step = 1, por = false
   interface Box { l: number; t: number; w: number; h: number }
   const box: { live: Box; fail: Box } = { live: { l: 0, t: 0, w: 0, h: 0 }, fail: { l: 0, t: 0, w: 0, h: 0 } }
   let running = false
@@ -142,9 +150,10 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     por = matchMedia(POR_Q).matches
     const lv = Math.max(vh, probe.offsetHeight || vh)
     el.stage.style.height = vh + 'px'
-    el.track.style.height = (lv * TRACK_SCREENS) + 'px'
+    el.track.style.height = (lv * SCENES) + 'px'
+    el.snaps.forEach((e, i) => { e.style.top = (i * lv) + 'px'; e.style.height = lv + 'px' })
     top = el.track.getBoundingClientRect().top + scrollY
-    range = Math.max(1, el.track.offsetHeight - vh)
+    step = lv
     names.forEach((n) => { n.w = n.el.offsetWidth; n.h = n.el.offsetHeight })
     tags.forEach((t) => { t.w = t.el.offsetWidth; t.h = t.el.offsetHeight })
     // Cards: right of the galaxy on desktop, under it on the phone. Their boxes are read here, never in the frame.
@@ -380,45 +389,60 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     if (reduce) scene.renderOnce()
   }
 
-  // ---------- One rAF, one damped scroll value ----------
-  function readScroll() { target = cl((scrollY - top) / range) }
-  function tick(now: number) {
-    raf = 0
-    const dt = Math.min(64, now - prev)
-    prev = now
-    const d = target - ps
-    if (Math.abs(d) < .00004) { ps = target; frame(ps); root.classList.remove('moving'); return }
-    ps += d * (1 - Math.exp(-dt / 130))
-    frame(ps)
-    raf = requestAnimationFrame(tick)
-  }
-  // After 2 s with no scroll the scene's loop drops to 30 frames a second.
+  // ---------- Scenes: scroll only picks the scene; the story between scenes plays by time ----------
+  // After 2 s with no motion the scene's loop drops to 30 frames a second.
   function wake() {
     if (!scene || reduce) return
     scene.setIdle(false)
     clearTimeout(idleT)
     idleT = window.setTimeout(() => scene?.setIdle(true), 2000)
   }
-  function kick() {
-    if (disposed) return
-    readScroll()
-    wake()
-    if (reduce) {
-      // No damping with reduced motion: the story follows the scroll one to one, once per frame.
-      if (!raf) raf = requestAnimationFrame(() => { raf = 0; ps = target; frame(ps) })
-      return
-    }
-    if (raf) return
-    root.classList.add('moving')
-    prev = performance.now()
+  function endTween() { tw = null; root.classList.remove('moving') }
+  function tick(now: number) {
+    raf = 0
+    if (!tw || disposed) return
+    const k = cl((now - tw.t0) / TWEEN_MS)
+    ps = tw.from + (tw.to - tw.from) * EIO(k)
+    frame(ps)
+    if (k >= 1) { ps = tw.to; endTween(); afterArrive(); return }
     raf = requestAnimationFrame(tick)
   }
-  addEventListener('scroll', kick, { passive: true, signal })
+  // Heads for p (from wherever the story is now, so a new target mid-tween never jumps). instant or reduced motion: it just lands.
+  function moveTo(to: number, instant: boolean) {
+    goal = to
+    cancelAnimationFrame(raf); raf = 0
+    if (instant || reduce || Math.abs(to - ps) < 1e-4) { endTween(); ps = to; frame(ps); afterArrive(); return }
+    wake()
+    root.classList.add('moving')
+    tw = { from: ps, to, t0: performance.now() }
+    raf = requestAnimationFrame(tick)
+  }
+  // The failing scene: once it has arrived the Pod stays red a moment, then recovers by itself. Leaving the scene cancels the wait.
+  function afterArrive() {
+    if (idx !== 2 || goal !== REST[2]) return
+    clearTimeout(holdT)
+    holdT = window.setTimeout(() => { if (!disposed && idx === 2) moveTo(FAIL_OK, false) }, HOLD_MS)
+  }
+  function goScene(i: number, instant: boolean) {
+    idx = i
+    clearTimeout(holdT)
+    moveTo(REST[i], instant)
+  }
+  // The scroll listener reads no layout: top and step come from layout(). It only turns the scroll position into a scene number.
+  const sceneAt = () => cl(Math.round((scrollY - top) / step), 0, SCENES - 1)
+  function onScroll() {
+    if (disposed) return
+    wake()
+    const i = sceneAt()
+    if (i !== idx) goScene(i, false)
+  }
+  addEventListener('scroll', onScroll, { passive: true, signal })
 
   // Resize and rotation. A new width or a big height change rebuilds everything at once; the small height changes of a phone's toolbar
   // re-measure after a short pause, so the stage follows the visible height without redrawing on every frame of the toolbar's move.
   let sizeW = innerWidth, sizeH = innerHeight
-  const refit = (withStars: boolean) => { if (withStars) stars(); layout(); readScroll(); ps = target; frame(ps) }
+  // The scene stays, and its story lands on its resting point with no tween (a recovered failing scene stays recovered).
+  const refit = (withStars: boolean) => { if (withStars && !scene) stars(); layout(); moveTo(goal, true) }
   addEventListener('resize', () => {
     if (sizeRaf) return
     sizeRaf = requestAnimationFrame(() => {
@@ -445,12 +469,14 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     scene = null
     names = []; tags = []; el.names.replaceChildren(); el.names.classList.remove('on')
     el.gl.style.display = 'none'
+    el.world.style.display = ''
+    stars()
     const img = new Image()
     img.className = 'still'; img.alt = ''; img.decoding = 'async'; img.setAttribute('aria-hidden', 'true')
     still = img
     img.src = por ? STILL_M : STILL_D
     el.stage.insertBefore(img, el.gl)
-    readScroll(); ps = target; frame(ps)
+    frame(ps)
   }
   // Makes the scene on the current canvas and wires it to the page. False when WebGL is not there.
   function boot(): boolean {
@@ -466,8 +492,8 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     el.gl.addEventListener('webglcontextrestored', () => rebuild(), { signal })
     buildNames(scene.anchors)
     scene.onFrame(overlay)
+    el.world.style.display = 'none' // the canvas draws the sky and the stars itself
     layout()
-    readScroll(); ps = target
     frame(ps)
     scene.renderOnce()
     wake()
@@ -487,7 +513,8 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     lostCtx = false
     if (!boot()) showStill()
   }
-  stars(); layout(); readScroll(); ps = target; frame(ps)
+  stars(); layout()
+  goScene(sceneAt(), true) // a reload mid-page starts in the scene it is on, with no tween
   document.fonts.ready.then(() => { if (!disposed) { layout(); frame(ps) } })
 
   import('./scene').then(({ createScene }) => {
@@ -522,7 +549,8 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     disposed = true
     ac.abort()
     cancelAnimationFrame(raf); cancelAnimationFrame(sizeRaf)
-    clearTimeout(idleT); clearTimeout(smallT)
+    clearTimeout(idleT); clearTimeout(smallT); clearTimeout(holdT)
+    document.documentElement.classList.remove('pg-snap')
     root.getAnimations({ subtree: true }).forEach((a) => a.cancel())
     try { scene?.dispose() } catch { /* already gone */ }
     scene = null
