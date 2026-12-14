@@ -52,7 +52,6 @@ interface NameBox { el: HTMLElement; a: Vec3; kind: 'hub' | 'ns'; id: string; w:
 
 export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce }) => {
   const ac = new AbortController()
-  document.documentElement.classList.add('pg-snap')
   const { signal } = ac
   const C = COPY[lang]
   let disposed = false
@@ -121,7 +120,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   let scene: GalaxyScene | null = null
   let create: typeof import('./scene').createScene | null = null
   let still: HTMLImageElement | null = null // the no-WebGL fallback: a picture of the hero, under the same cards
-  let raf = 0, sizeRaf = 0, idleT = 0, smallT = 0, holdT = 0
+  let raf = 0, sizeRaf = 0, idleT = 0, smallT = 0, holdT = 0, holdOn = false
   // The scene we are in, the story value now, where it is heading, and the tween between (all by time, never by scroll distance).
   let idx = -1, ps = 0, goal = 0
   let tw: { from: number; to: number; t0: number } | null = null
@@ -176,8 +175,8 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   // A cluster point as CSS pixels, and the length of a 3D radius there, so labels and lines can stay clear of a Pod.
   const radiusPx = (tg: Vec3, r3: number) => { const a = scene!.project(tg), b = scene!.project([tg[0] + r3, tg[1], tg[2]]); return Math.hypot(b.x - a.x, b.y - a.y) }
   // The failing Pod's disc, in cluster units: it grows while it fails, as the scene draws it.
-  const podRadius = (fail: number, rec: number) => 4.2 * (1 + 3.6 * fail - 1.8 * fail * rec)
-  const SERVICE_R = 6 // the payments-api service disc, in cluster units
+  const podRadius = (fail: number, rec: number) => 5.04 * (1 + 3.6 * fail - 1.8 * fail * rec)
+  const SERVICE_R = 7.2 // the payments-api service disc, in cluster units
 
   // What the frame decided, kept so the idle orbit can move the names and lines on its own frames without a scroll.
   const st = { p: 0, in1: 0, in2: 0, d1: 0, d2: 0, pr: podRadius(0, 0) }
@@ -420,12 +419,13 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   // The failing scene: once it has arrived the Pod stays red a moment, then recovers by itself. Leaving the scene cancels the wait.
   function afterArrive() {
     if (idx !== 2 || goal !== REST[2]) return
-    clearTimeout(holdT)
-    holdT = window.setTimeout(() => { if (!disposed && idx === 2) moveTo(FAIL_OK, false) }, HOLD_MS)
+    if (holdOn) return // already waiting for this arrival: resize jitter must not postpone the recovery
+    holdOn = true
+    holdT = window.setTimeout(() => { holdOn = false; if (!disposed && idx === 2) moveTo(FAIL_OK, false) }, HOLD_MS)
   }
   function goScene(i: number, instant: boolean) {
     idx = i
-    clearTimeout(holdT)
+    clearTimeout(holdT); holdOn = false
     moveTo(REST[i], instant)
   }
   // The scroll listener reads no layout: top and step come from layout(). It only turns the scroll position into a scene number.
@@ -452,7 +452,8 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
       const big = w !== sizeW || Math.abs(h - sizeH) >= 140
       sizeW = w; sizeH = h
       clearTimeout(smallT)
-      if (big) refit(true); else smallT = window.setTimeout(() => refit(false), 140)
+      // Small change (a toolbar): re-measure only. A tween in flight keeps going (its own frames redraw), an idle story is redrawn in place.
+      if (big) refit(true); else smallT = window.setTimeout(() => { layout(); if (!tw) frame(ps) }, 140)
     })
   }, { signal })
 
@@ -515,7 +516,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   }
   stars(); layout()
   goScene(sceneAt(), true) // a reload mid-page starts in the scene it is on, with no tween
-  document.fonts.ready.then(() => { if (!disposed) { layout(); frame(ps) } })
+  document.fonts.ready.then(() => { if (!disposed) { layout(); onScroll(); frame(ps) } })
 
   import('./scene').then(({ createScene }) => {
     if (disposed) return
@@ -545,11 +546,14 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     el.intro.animate([{ translate: '0 12px' }, { translate: '0 0' }], { duration: 640, easing: 'cubic-bezier(0.23, 1, 0.32, 1)' })
   }
 
+  // Last, so nothing above can throw after this and leave mandatory snapping on the whole site.
+  document.documentElement.classList.add('pg-snap')
+
   return () => {
     disposed = true
     ac.abort()
     cancelAnimationFrame(raf); cancelAnimationFrame(sizeRaf)
-    clearTimeout(idleT); clearTimeout(smallT); clearTimeout(holdT)
+    clearTimeout(idleT); clearTimeout(smallT); clearTimeout(holdT); holdOn = false
     document.documentElement.classList.remove('pg-snap')
     root.getAnimations({ subtree: true }).forEach((a) => a.cancel())
     try { scene?.dispose() } catch { /* already gone */ }

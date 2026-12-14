@@ -119,15 +119,16 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   skyScene.add(skyMesh)
   const starMat = new ShaderMaterial({ vertexShader: STAR_VS, fragmentShader: STAR_FS, uniforms: { uPr: { value: pr } }, transparent: true, depthTest: false, depthWrite: false, toneMapped: false })
   let starGeo: BufferGeometry | null = null
-  let starsFor = ''
+  let starsW = 0, starsH = 0
   const starPts = new Points(new BufferGeometry(), starMat)
   starPts.frustumCulled = false; starPts.renderOrder = 1
   skyScene.add(starPts)
   disposables.push(skyGeo, skyMat, starMat, { dispose() { starGeo?.dispose(); starPts.geometry.dispose() } })
-  function buildStars(w: number, h: number) {
-    const key = w + 'x' + h
-    if (key === starsFor) return
-    starsFor = key
+  // Stars are generated once per width, over a tall field, so a phone toolbar changing the height never moves them (the extra is just off screen).
+  function buildStars(w: number, viewH: number) {
+    if (w === starsW && viewH <= starsH) return
+    const h = Math.max(viewH, Math.round(w * 2.2))
+    starsW = w; starsH = h
     let seed = 29 // deterministic, same look on every load
     const r = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
     const n = Math.round(w * h * 0.00035)
@@ -176,17 +177,18 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
 
   const N = nodes.length
   const c = new Color()
-  const baseRad = nodes.map((n) => n.size)
+  const NODE_K = 1.2 // nodes lead: bodies and halos a little larger than the raw cluster sizes
+  const baseRad = nodes.map((n) => n.size * NODE_K)
   const baseOp = nodes.map(() => 1)
 
   // Halo first (additive, darker tone), body on top.
-  const halo = layer(N, true, 2.6, 1.0, true, 1)
+  const halo = layer(N, true, 2.6, 1.3, true, 1)
   const body = layer(N, false, 1, 1, false, 2)
   nodes.forEach((n, i) => {
     halo.off.set(n.pos, i * 3); body.off.set(n.pos, i * 3)
     c.set(PALETTE[n.kind].halo); halo.col.set([c.r, c.g, c.b], i * 3)
     c.set(PALETTE[n.kind].body); body.col.set([c.r, c.g, c.b], i * 3)
-    halo.rad[i] = body.rad[i] = n.size
+    halo.rad[i] = body.rad[i] = n.size * NODE_K
     if (n.kind === 'pod') { const ph = Math.random() * 6.283, w = 6.283 / (2.5 + Math.random() * 1.5); halo.breath.set([ph, w], i * 2); body.breath.set([ph, w], i * 2) }
     halo.op[i] = body.op[i] = 1
   })
@@ -219,8 +221,9 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     disposables.push(geo, mat)
     return { mesh, mat }
   }
-  // Inactive Ingress lines are darkened, not made transparent, as in the app.
-  const allLines = lineSet(lines.map((l) => ({ from: l.from, to: l.to, color: l.color, k: l.active ? 0.6 : 0.07 })), 1.5, 1)
+  // The connections are quiet threads behind the nodes: 1px, dim. Ingress to a service is the faintest (inactive ones barely there),
+  // Internet to Ingress a bit stronger. Inactive lines are darkened, not made transparent, as in the app.
+  const allLines = lineSet(lines.map((l, i) => ({ from: l.from, to: l.to, color: l.color, k: i < 2 ? 0.4 : nodes[l.from].kind === 'ingress' ? (l.active ? 0.2 : 0.025) : 0.28 })), 1, 1)
   allLines.mesh.renderOrder = 0
   const lit = lineSet(litPath.map((i) => ({ from: lines[i].from, to: lines[i].to, color: '#00d4ff', k: 1 })), 3, 0)
   lit.mesh.renderOrder = 0
@@ -236,7 +239,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   const dotLayer = layer(dots.length, false, 1, 1, false, 3)
   dotLayer.mat.depthWrite = false
   c.set('#ffffff')
-  dots.forEach((_, i) => { dotLayer.col.set([c.r, c.g, c.b], i * 3); dotLayer.rad[i] = dots[i].lit ? 3.4 : 2.6 })
+  dots.forEach((_, i) => { dotLayer.col.set([c.r, c.g, c.b], i * 3); dotLayer.rad[i] = dots[i].lit ? 3.2 : 2.2 })
   touch(dotLayer)
   // The failing Pod gets its own two instances drawn last with no depth test, so it is never behind a neighbour or under the glow.
   const hotHalo = layer(1, true, 3.6, 1.6, true, 5)

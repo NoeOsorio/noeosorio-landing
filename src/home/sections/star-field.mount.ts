@@ -34,7 +34,7 @@ export const mountStarField: Mount<StarFieldOnly | null> = (root, only, { reduce
   cv.setAttribute('aria-hidden', 'true')
   root.appendChild(cv)
   const ctx = cv.getContext('2d')!
-  let W = 0, H = 0, layers: Layer[] = [], raf = 0, dead = false, on = true, io: IntersectionObserver | null = null
+  let W = 0, H = 0, layers: Layer[] = [], raf = 0, dead = false, on = !only, io: IntersectionObserver | null = null
 
   function layout() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -80,7 +80,8 @@ export const mountStarField: Mount<StarFieldOnly | null> = (root, only, { reduce
       const foot = only.get()
       if (dead) return
       if (!foot) { on = true; cv.style.visibility = ''; draw(); return }
-      io = new IntersectionObserver(([e]) => {
+      io = new IntersectionObserver((es) => {
+        const e = es[es.length - 1] // the newest state of a batch
         on = e.isIntersecting
         cv.style.visibility = on ? '' : 'hidden'
         if (on) draw()
