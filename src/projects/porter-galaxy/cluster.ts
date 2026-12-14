@@ -36,30 +36,32 @@ export const ingress = add('ingress', -1, 14, [0, 34, -R * 0.92])
 link(internet, lb, PALETTE.internet.body, true)
 link(lb, ingress, PALETTE.lb.body, true)
 
-// Per namespace: its services, each with a workload and its pods, fanned out along the ring.
+// Per namespace: three services along the ring, each with a workload (Deployment) and its pods. The pods sit on a short arc beyond the
+// Deployment, away from the ring centre, with a clear gap between them (about one pod diameter), so a close-up can count them.
 const serviceOf = new Map<number, number>() // workload id to service id
 const podsOf = new Map<number, number[]>() // workload id to pod ids
 const payments: { service: number; workload: number }[] = []
-const paymentPods: number[] = []
+const POD_SIZE = 3.2, ARC_R = 32, ARC_STEP = 0.52
 NS_NAMES.forEach((_, k) => {
   const a0 = (k / NS_NAMES.length) * Math.PI * 2 - Math.PI / 2 + 0.18
-  const nw = 3 + Math.floor(rnd() * 2)
+  const nw = 3
+  rnd() // keeps the sequence of the earlier layouts
   for (let w = 0; w < nw; w++) {
-    const a = a0 + (w - (nw - 1) / 2) * 0.13
-    const svc = add('service', k, 6, [Math.cos(a) * R * 0.9, 30, Math.sin(a) * R * 0.9])
+    const a = a0 + (w - (nw - 1) / 2) * 0.24
+    const ux = Math.cos(a), uz = Math.sin(a) // outward, along the ring's radius
+    const svc = add('service', k, 6, [ux * R * 0.9, 14, uz * R * 0.9])
     link(ingress, svc, PALETTE.lb.body, rnd() > 0.85)
-    const wl = add('workload', k, 7.5, [Math.cos(a) * R, 8, Math.sin(a) * R])
+    const wl = add('workload', k, 7.5, [ux * R, 8, uz * R])
     link(svc, wl, PALETTE.service.body, true)
     serviceOf.set(wl, svc)
-    const np = 5 + Math.floor(rnd() * 7)
+    const np = k === PAYMENTS && w === 0 ? 5 : 3 + Math.floor(rnd() * 3)
     const mine: number[] = []
     for (let p = 0; p < np; p++) {
-      const pa = a + (rnd() - 0.5) * 0.14, pr = R * (1.02 + rnd() * 0.09)
-      rnd() // keeps the sequence identical to the approved frames (the machine each pod ran on)
-      const id = add('pod', k, 4.2, [Math.cos(pa) * pr, -14 + rnd() * 22, Math.sin(pa) * pr])
+      const th = (p - (np - 1) / 2) * ARC_STEP // angle on the arc, 0 = straight out from the Deployment
+      const out = R + Math.cos(th) * ARC_R, side = Math.sin(th) * ARC_R // outward and along the ring
+      const id = add('pod', k, POD_SIZE, [ux * out - uz * side, 5 + (rnd() - 0.5) * 3, uz * out + ux * side])
       link(wl, id, PALETTE.pod.body, true)
       mine.push(id)
-      if (k === PAYMENTS) paymentPods.push(id)
     }
     podsOf.set(wl, mine)
     if (k === PAYMENTS) payments.push({ service: svc, workload: wl })
@@ -77,8 +79,8 @@ export const litPath: number[] = [
   L(internet, lb), L(lb, ingress), L(ingress, litService), L(litService, litWorkload),
   ...podsOf.get(litWorkload)!.map((p) => L(litWorkload, p)),
 ]
-// The Pod that fails, near the middle of the payments group.
-export const failingPod = paymentPods[Math.floor(paymentPods.length / 2)]
+// The Pod that fails: the middle one of the lit payments Deployment, so its siblings and its owner are the ones the first moments show.
+export const failingPod = podsOf.get(litWorkload)![2]
 
 // Where each name sits: a point just outside the ring, in the direction of the group's pods.
 export const anchors = {

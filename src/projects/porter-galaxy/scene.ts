@@ -37,6 +37,10 @@ export interface GalaxyScene {
   // Scroll progress 0..1 across the track: a small orbit angle and a gentle screen offset, never a zoom.
   setProgress(p: number): void
   setMoment(m: Partial<Moment>): void
+  // Optional camera override: looks at `target` from `dist` away, `yaw` radians around the vertical axis (0 = from +z, the front of the ring) and
+  // `pitch` radians above the horizon. `shift` moves the picture on screen as fractions of the width and height (right and down are positive).
+  // While set, the pose, the scroll orbit and the idle drift are off; null returns to the normal camera. Nothing else in the scene changes.
+  setView(v: { target: Vec3; dist: number; yaw: number; pitch: number; shift?: [number, number]; focus?: number } | null): void
   // A 3D anchor (cluster units) to CSS pixels inside the canvas. `visible` is false when it falls behind the camera.
   project(anchor: Vec3): { x: number; y: number; visible: boolean }
   start(): void
@@ -45,7 +49,7 @@ export interface GalaxyScene {
   dispose(): void
 }
 
-const VS = `attribute vec3 aOffset; attribute vec3 aColor; attribute float aRadius; attribute float aOpacity; attribute float aBlink; attribute vec2 aBreath; uniform float uBreath;
+const VS = `attribute vec3 aOffset; attribute vec3 aColor; attribute float aRadius; attribute float aOpacity; attribute float aBlink; attribute vec2 aBreath; uniform float uBreath; uniform float uBlinkDepth;
 varying vec2 vUv; varying vec3 vColor; varying float vAlpha; uniform float uScale; uniform float uTime;
 void main(){
   vec4 mv = modelViewMatrix * vec4(aOffset, 1.0);
@@ -53,7 +57,7 @@ void main(){
   mv.xy += position.xy * aRadius * 2.0 * uScale * br;
   gl_Position = projectionMatrix * mv;
   vUv = uv; vColor = aColor;
-  vAlpha = aOpacity * mix(1.0, 0.8 + 0.2 * sin(uTime * 7.0), aBlink);
+  vAlpha = aOpacity * mix(1.0, 1.0 - uBlinkDepth * (0.5 - 0.5 * sin(uTime * 7.0)), aBlink);
 }`
 const BODY = `varying vec2 vUv; varying vec3 vColor; varying float vAlpha;
 void main(){ float d = length(vUv - 0.5) * 2.0; if (d > 1.0) discard; gl_FragColor = vec4(vColor, vAlpha * smoothstep(1.0, 0.92, d));
@@ -162,7 +166,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     geo.instanceCount = n
     const mat = new ShaderMaterial({
       vertexShader: VS, fragmentShader: glow ? GLOW : BODY,
-      uniforms: { uScale: { value: uScale }, uGlow: { value: uGlow }, uTime: { value: 0 }, uBreath: { value: opts.reduce ? 0 : 1 } },
+      uniforms: { uScale: { value: uScale }, uGlow: { value: uGlow }, uTime: { value: 0 }, uBreath: { value: opts.reduce ? 0 : 1 }, uBlinkDepth: { value: 0.4 } },
       transparent: true, depthWrite: !glow && !additive, toneMapped: false,
       ...(additive ? { blending: AdditiveBlending } : {}),
     })
@@ -219,7 +223,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     mesh.frustumCulled = false
     scene.add(mesh)
     disposables.push(geo, mat)
-    return { mesh, mat }
+    return { mesh, mat, geo }
   }
   // The connections are quiet threads behind the nodes: 1px, dim. Ingress to a service is the faintest (inactive ones barely there),
   // Internet to Ingress a bit stronger. Inactive lines are darkened, not made transparent, as in the app.
@@ -251,16 +255,48 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   const m: Moment = { lit: 0, fail: 0, recover: 0, dim: 0 }
   let momentDirty = true
   const failIdx = failingPod
+  // Close-ups: with the camera near, halos shrink and thin out so each disc is crisp and separate, the ring haze goes away, the failing Pod
+  // grows less, and (with `focus`) everything beyond that radius from the view target fades out, with the lines that touch it.
+  let near = 0
+  const nodeFade = new Float32Array(N).fill(1)
+  const lineK = lines.map((l, i) => (i < 2 ? 0.4 : nodes[l.from].kind === 'ingress' ? (l.active ? 0.2 : 0.025) : 0.28))
+  function applyView() {
+    near = view ? 1 - clamp((view.dist - 250) / 250) : 0
+    const F = view?.focus
+    for (let i = 0; i < N; i++) {
+      if (!view || !F) { nodeFade[i] = 1; continue }
+      const p = nodes[i].pos, d = Math.hypot(p[0] - view.target[0], p[1] - view.target[1], p[2] - view.target[2])
+      nodeFade[i] = 1 - smooth(clamp((d - F) / (0.3 * F)))
+    }
+    halo.mat.uniforms.uScale.value = 2.6 - 1.45 * near
+    halo.mat.uniforms.uGlow.value = 1.3 - 0.8 * near
+    hotHalo.mat.uniforms.uScale.value = 3.6 - 2.2 * near
+    hotHalo.mat.uniforms.uGlow.value = 1.6 - 1.0 * near
+    ring.mat.uniforms.uGlow.value = 1 - 0.97 * near
+    // A line that touches a faded node collapses to a point (dark lines would still show against the sky); the rest keep their tone.
+    const cols = new Float32Array(lines.length * 6), pos = new Float32Array(lines.length * 6)
+    lines.forEach((l, i) => {
+      const f = Math.min(nodeFade[l.from], nodeFade[l.to]), k = lineK[i]
+      c.set(l.color); cols.set([c.r * k, c.g * k, c.b * k, c.r * k, c.g * k, c.b * k], i * 6)
+      pos.set([...nodes[l.from].pos, ...(f < 0.5 ? nodes[l.from].pos : nodes[l.to].pos)], i * 6)
+    })
+    allLines.geo.setPositions(pos); allLines.geo.setColors(cols)
+    dots.forEach((_, i) => { dotLayer.rad[i] = (dots[i].lit ? 3.2 : 2.2) * (1 - 0.5 * near) })
+    dotLayer.geo.getAttribute('aRadius').needsUpdate = true
+    ;[halo, body, hotHalo, hotBody].forEach((l) => { l.mat.uniforms.uBlinkDepth.value = 0.4 - 0.32 * near })
+    momentDirty = true
+  }
   function applyMoment() {
     momentDirty = false
     const red = m.fail * (1 - m.recover)
     for (let i = 0; i < N; i++) {
       const n = nodes[i]
       let r = baseRad[i], o = baseOp[i]
-      if (n.kind === 'pod') o *= 1 - 0.5 * m.dim
+      if (n.kind === 'pod') o *= 1 - 0.5 * m.dim * (1 - near)
+      o *= nodeFade[i]
       if (i === failIdx) {
-        r *= 1 + 3.6 * m.fail - 1.8 * m.fail * m.recover
-        o = 1
+        r *= 1 + (3.6 - 2.4 * near) * (m.fail - 0.5 * m.fail * m.recover)
+        o = nodeFade[i]
         c.set(PALETTE.pod.body); const g = { r: c.r, g: c.g, b: c.b }
         c.set(PALETTE.failing.body); body.col.set([g.r + (c.r - g.r) * red, g.g + (c.g - g.g) * red, g.b + (c.b - g.b) * red], i * 3)
         c.set(PALETTE.pod.halo); const h = { r: c.r, g: c.g, b: c.b }
@@ -297,7 +333,21 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
   // unwinds to the angle the cards were laid out for (by the shortest way), so a card never points at a Pod that has drifted behind the ring.
   const TAU = Math.PI * 2, OMEGA = TAU / 135
   let spinS = 0, spinN = 0, gSpin = 1
+  let view: { target: Vec3; dist: number; yaw: number; pitch: number; shift?: [number, number]; focus?: number } | null = null
   function placeCamera() {
+    if (view) {
+      const cp = Math.cos(view.pitch)
+      camera.fov = portrait ? 58 : 42
+      look.set(view.target[0], view.target[1], view.target[2])
+      eye.set(look.x + view.dist * Math.sin(view.yaw) * cp, look.y + view.dist * Math.sin(view.pitch), look.z + view.dist * Math.cos(view.yaw) * cp)
+      camera.position.copy(eye); camera.lookAt(look)
+      const sh = view.shift
+      if (sh) camera.setViewOffset(W, H, -sh[0] * W, -sh[1] * H, W, H); else camera.clearViewOffset()
+      camera.aspect = W / H
+      camera.updateProjectionMatrix()
+      camera.updateMatrixWorld()
+      return
+    }
     // Hero, then the two moments (galaxy to the left on desktop, lower on the phone, so a card has room), then the closing.
     // With reduced motion the camera does not travel: it cuts between the three set-ups, and never drifts.
     const e1 = opts.reduce ? (progress >= 0.12 ? 1 : 0) : smooth(clamp((progress - 0.08) / 0.08))
@@ -345,7 +395,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
       const p = dpos(nodes[l.from].pos, nodes[l.to].pos, t)
       dotLayer.off.set(p, i * 3)
       const fade = Math.sin(Math.PI * t)
-      dotLayer.op[i] = (d.lit ? m.lit : 0.95) * Math.sqrt(fade)
+      dotLayer.op[i] = (d.lit ? m.lit : 0.95 * Math.min(nodeFade[l.from], nodeFade[l.to])) * Math.pow(fade, 0.5 + 5 * near)
     })
     dotLayer.geo.getAttribute('aOffset').needsUpdate = true
     dotLayer.geo.getAttribute('aOpacity').needsUpdate = true
@@ -389,6 +439,7 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
       if (!running) draw(0)
     },
     setProgress(p) { progress = clamp(p); placeCamera() },
+    setView(v) { view = v; applyView(); placeCamera(); if (!running) draw(0) },
     setMoment(next) {
       let changed = false
       ;(Object.keys(next) as (keyof Moment)[]).forEach((k) => { const v = clamp(next[k] ?? 0); if (m[k] !== v) { m[k] = v; changed = true } })
