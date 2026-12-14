@@ -1,6 +1,6 @@
 import {
   WebGLRenderer, Scene, PerspectiveCamera, Vector3, Color, PlaneGeometry, InstancedBufferGeometry, InstancedBufferAttribute,
-  ShaderMaterial, Mesh, AdditiveBlending, DynamicDrawUsage,
+  ShaderMaterial, Mesh, AdditiveBlending, DynamicDrawUsage, OrthographicCamera, BufferGeometry, BufferAttribute, Points,
 } from 'three'
 import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js'
 import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js'
@@ -64,21 +64,88 @@ void main(){ float d = length(vUv - 0.5) * 2.0; if (d > 1.0) discard; gl_FragCol
 #include <colorspace_fragment>
 }`
 
+// The sky: the same picture the CSS `.world` background paints (night radial plus three closest-side glows, composited in sRGB like CSS),
+// computed per pixel in CSS pixels so it matches at any size. A little noise dither hides banding.
+const SKY_VS = `void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }`
+const SKY_FS = `uniform vec2 uSize; uniform float uPr;
+vec3 glow(vec3 col, vec2 p, vec2 c, vec3 rgb, float a){
+  vec2 r = vec2(min(c.x, uSize.x - c.x), min(c.y, uSize.y - c.y));
+  float t = clamp(length((p - c) / r), 0.0, 1.0);
+  return mix(col, rgb, a * (1.0 - t));
+}
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, uSize.y * uPr - gl_FragCoord.y) / uPr;
+  vec2 c0 = vec2(0.5, 0.36) * uSize;
+  float t = clamp(length((p - c0) / (vec2(1.2, 0.9) * uSize)), 0.0, 1.0);
+  vec3 a = vec3(16.0, 32.0, 74.0) / 255.0, b = vec3(10.0, 18.0, 48.0) / 255.0, e = vec3(5.0, 7.0, 15.0) / 255.0;
+  vec3 col = t < 0.42 ? mix(a, b, t / 0.42) : mix(b, e, (t - 0.42) / 0.58);
+  col = glow(col, p, vec2(0.80, 0.76) * uSize, vec3(95.0, 240.0, 176.0) / 255.0, 0.08);
+  col = glow(col, p, vec2(0.12, 0.80) * uSize, vec3(150.0, 90.0, 255.0) / 255.0, 0.16);
+  col = glow(col, p, vec2(0.66, 0.20) * uSize, vec3(70.0, 120.0, 255.0) / 255.0, 0.22);
+  float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+  gl_FragColor = vec4(col + (n - 0.5) / 255.0, 1.0);
+}`
+const STAR_VS = `attribute vec3 aColor; attribute float aAlpha; attribute float aSize; uniform float uPr; varying vec3 vColor; varying float vAlpha;
+void main(){ vColor = aColor; vAlpha = aAlpha; gl_PointSize = aSize * 2.0 * uPr + 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`
+const STAR_FS = `varying vec3 vColor; varying float vAlpha;
+void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; gl_FragColor = vec4(vColor, vAlpha * (1.0 - smoothstep(0.6, 1.0, d))); }`
+
 const clamp = (x: number, a = 0, b = 1) => Math.min(b, Math.max(a, x))
 const smooth = (x: number) => x * x * (3 - 2 * x)
 
 interface Layer { mesh: Mesh; geo: InstancedBufferGeometry; mat: ShaderMaterial; off: Float32Array; col: Float32Array; rad: Float32Array; op: Float32Array; blink: Float32Array; breath: Float32Array }
 
 export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean; reduce: boolean; pose: typeof PoseT }): GalaxyScene {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2)
+  const devDpr = window.devicePixelRatio || 1
+  const prFor = (por: boolean) => Math.min(devDpr, por ? 1.5 : 2)
+  let pr = prFor(opts.portrait)
   // MSAA buffers cost memory on iOS; at density 2 the pixels already hide the edges.
-  const renderer = new WebGLRenderer({ canvas, alpha: true, antialias: dpr < 2, powerPreference: 'high-performance' })
-  renderer.setPixelRatio(dpr)
-  renderer.setClearColor(0x000000, 0)
+  // One opaque layer: the sky and the stars are drawn here too, so the browser blends nothing under or over this canvas.
+  const renderer = new WebGLRenderer({ canvas, alpha: false, antialias: pr < 2, powerPreference: 'high-performance' })
+  renderer.setPixelRatio(pr)
+  renderer.setClearColor(0x05070f, 1)
   const scene = new Scene()
   const camera = new PerspectiveCamera(42, 1, 1, 5000)
 
   const disposables: { dispose(): void }[] = []
+
+  // ---------- Sky and stars: their own scene, drawn first, no depth ----------
+  const skyScene = new Scene()
+  const skyCam = new OrthographicCamera(0, 1, 0, 1, -1, 1) // CSS pixels, y down
+  const skyGeo = new PlaneGeometry(2, 2)
+  const skyMat = new ShaderMaterial({ vertexShader: SKY_VS, fragmentShader: SKY_FS, uniforms: { uSize: { value: [1, 1] }, uPr: { value: pr } }, depthTest: false, depthWrite: false, toneMapped: false })
+  const skyMesh = new Mesh(skyGeo, skyMat)
+  skyMesh.frustumCulled = false; skyMesh.renderOrder = 0
+  skyScene.add(skyMesh)
+  const starMat = new ShaderMaterial({ vertexShader: STAR_VS, fragmentShader: STAR_FS, uniforms: { uPr: { value: pr } }, transparent: true, depthTest: false, depthWrite: false, toneMapped: false })
+  let starGeo: BufferGeometry | null = null
+  let starsFor = ''
+  const starPts = new Points(new BufferGeometry(), starMat)
+  starPts.frustumCulled = false; starPts.renderOrder = 1
+  skyScene.add(starPts)
+  disposables.push(skyGeo, skyMat, starMat, { dispose() { starGeo?.dispose(); starPts.geometry.dispose() } })
+  function buildStars(w: number, h: number) {
+    const key = w + 'x' + h
+    if (key === starsFor) return
+    starsFor = key
+    let seed = 29 // deterministic, same look on every load
+    const r = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296 }
+    const n = Math.round(w * h * 0.00035)
+    const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), al = new Float32Array(n), sz = new Float32Array(n)
+    for (let i = 0; i < n; i++) {
+      pos[i * 3] = r() * w; pos[i * 3 + 1] = r() * h
+      al[i] = 0.15 + r() * 0.5
+      sz[i] = r() > 0.92 ? 1.3 : 0.6
+      const warm = r() > 0.5
+      col.set(warm ? [190 / 255, 212 / 255, 1] : [1, 244 / 255, 225 / 255], i * 3)
+    }
+    const g = new BufferGeometry()
+    g.setAttribute('position', new BufferAttribute(pos, 3)); g.setAttribute('aColor', new BufferAttribute(col, 3))
+    g.setAttribute('aAlpha', new BufferAttribute(al, 1)); g.setAttribute('aSize', new BufferAttribute(sz, 1))
+    starPts.geometry.dispose()
+    starGeo = g
+    starPts.geometry = g
+  }
   const quad = new PlaneGeometry(1, 1)
   disposables.push(quad)
 
@@ -280,6 +347,9 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     dotLayer.geo.getAttribute('aOffset').needsUpdate = true
     dotLayer.geo.getAttribute('aOpacity').needsUpdate = true
     hook?.()
+    renderer.autoClear = true
+    renderer.render(skyScene, skyCam)
+    renderer.autoClear = false
     renderer.render(scene, camera)
   }
   function loop(now: number) {
@@ -304,7 +374,12 @@ export function createScene(canvas: HTMLCanvasElement, opts: { portrait: boolean
     resize(w, h, por) {
       W = Math.max(1, Math.round(w)); H = Math.max(1, Math.round(h))
       portrait = por ?? W / H < 1
+      const npr = prFor(portrait)
+      if (npr !== pr) { pr = npr; renderer.setPixelRatio(pr); skyMat.uniforms.uPr.value = starMat.uniforms.uPr.value = pr }
       renderer.setSize(W, H, false)
+      skyMat.uniforms.uSize.value = [W, H]
+      skyCam.right = W; skyCam.bottom = H; skyCam.updateProjectionMatrix()
+      buildStars(W, H)
       res.w = W; res.h = H
       ;[allLines.mat, lit.mat].forEach((mat) => mat.resolution.set(W, H))
       placeCamera()
