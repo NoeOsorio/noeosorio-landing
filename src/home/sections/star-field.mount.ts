@@ -25,13 +25,16 @@ function buildLayers(W: number, H: number): Layer[] {
   return [{ speed: 0.08, stars: far }, { speed: 0.2, stars: mid }, { speed: 0.4, stars: near }]
 }
 
-export const mountStarField: Mount<null> = (root, _data, { reduce }) => {
+// When given, the stars draw only while `get()` (the footer) is on screen; elsewhere the canvas is hidden and scroll does nothing.
+export type StarFieldOnly = { get: () => HTMLElement | null }
+
+export const mountStarField: Mount<StarFieldOnly | null> = (root, only, { reduce }) => {
   const ac = new AbortController(), { signal } = ac
   const cv = document.createElement('canvas')
   cv.setAttribute('aria-hidden', 'true')
   root.appendChild(cv)
   const ctx = cv.getContext('2d')!
-  let W = 0, H = 0, layers: Layer[] = [], raf = 0, dead = false
+  let W = 0, H = 0, layers: Layer[] = [], raf = 0, dead = false, on = true, io: IntersectionObserver | null = null
 
   function layout() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
@@ -46,7 +49,7 @@ export const mountStarField: Mount<null> = (root, _data, { reduce }) => {
 
   function draw() {
     raf = 0
-    if (dead || !W) return
+    if (dead || !W || !on) return
     const sy = reduce ? 0 : window.scrollY, period = H + MARGIN * 2
     ctx.clearRect(0, 0, W, H)
     for (const L of layers) {
@@ -70,5 +73,21 @@ export const mountStarField: Mount<null> = (root, _data, { reduce }) => {
   const ro = new ResizeObserver(layout); ro.observe(root)
   if (!reduce) window.addEventListener('scroll', schedule, { passive: true, signal })
 
-  return () => { dead = true; ac.abort(); ro.disconnect(); cancelAnimationFrame(raf); cv.remove() }
+  if (only) {
+    on = false; cv.style.visibility = 'hidden'
+    // The footer ref is set right after this mount in the same commit, so read it on the next microtask.
+    queueMicrotask(() => {
+      const foot = only.get()
+      if (dead) return
+      if (!foot) { on = true; cv.style.visibility = ''; draw(); return }
+      io = new IntersectionObserver(([e]) => {
+        on = e.isIntersecting
+        cv.style.visibility = on ? '' : 'hidden'
+        if (on) draw()
+      })
+      io.observe(foot)
+    })
+  }
+
+  return () => { dead = true; ac.abort(); io?.disconnect(); ro.disconnect(); cancelAnimationFrame(raf); cv.remove() }
 }

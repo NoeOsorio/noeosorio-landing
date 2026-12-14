@@ -89,12 +89,14 @@ export default function ProjectShell({ page }: { page: ProjectPage }) {
   useEffect(() => { mountedOnce.current = true }, [])
   const pageRef = useMount(page.mount, data)
   const setPage = useCallback((el: HTMLElement | null) => { pageEl.current = el; return pageRef(el) }, [pageRef])
+  // Stable on purpose: a new object would mount the star field again. The footer ref is set by the time the mount reads it.
+  const onlyAtFooter = useMemo(() => (page.ownSky ? { get: () => footEl.current } : undefined), [page.ownSky])
   const footRef = useMount(mountFooter, tips)
   const setFoot = useCallback((el: HTMLDivElement | null) => { footEl.current = el; return footRef(el) }, [footRef])
 
   return (
     <div className="home-root project-root">
-      <StarField />
+      <StarField footer={onlyAtFooter} />
       <HomeTopBar
         fixed
         barRef={barEl}

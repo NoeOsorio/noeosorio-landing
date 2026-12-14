@@ -1,7 +1,8 @@
 import { useMount } from '../useMount'
-import { mountStarField } from './star-field.mount'
+import { mountStarField, type StarFieldOnly } from './star-field.mount'
 import './star-field.css'
 
-export default function StarField() {
-  return <div className="home-stars" aria-hidden="true" ref={useMount(mountStarField, null)} />
+// With `footer`, the stars draw only while that element is on screen (pages that draw their own sky).
+export default function StarField({ footer }: { footer?: StarFieldOnly } = {}) {
+  return <div className="home-stars" aria-hidden="true" ref={useMount(mountStarField, footer ?? null)} />
 }

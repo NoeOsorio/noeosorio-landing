@@ -6,6 +6,7 @@ import { mountGalaxy } from './galaxy.mount'
 const page: ProjectPage = {
   id: 'porter-galaxy',
   tone: 'dark',
+  ownSky: true,
   ogImage: '/og/porter-galaxy.png',
   meta: {
     es: { title: COPY.es.metaTitle, description: COPY.es.metaDescription },

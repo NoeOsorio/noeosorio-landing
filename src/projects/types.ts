@@ -18,6 +18,8 @@ export interface ProjectPage {
   // Absolute path of the social image under public/, 1200 x 630.
   ogImage: string
   meta: Record<Lang, { title: string; description: string }>
+  // The page draws its own sky while it covers the screen; the site stars draw only behind the footer.
+  ownSky?: boolean
   // Builds the page into `root` and returns its cleanup. Everything it starts (listeners, rAF, observers) is undone there.
   mount: Mount<ProjectData>
 }
