@@ -10,10 +10,8 @@
 .pg-porter-galaxy .track { position: relative; }
 /* One screen per scene: empty snap points the browser scrolls between. The stage stays sticky above them. */
 .pg-porter-galaxy .snap { position: absolute; left: 0; width: 100%; pointer-events: none; scroll-snap-align: start; scroll-snap-stop: always; }
-/* The page snaps only while this project is mounted (the mount sets the class); the footer after the story stays reachable. */
+/* The page snaps only while this project is mounted and the story is on screen (the mount sets the class); the footer scrolls freely. */
 html.pg-snap { scroll-snap-type: y mandatory; }
-/* Start and end, so a footer taller than the screen can be read from its top and to its bottom. */
-html.pg-snap .home-close { scroll-snap-align: start end; }
 .pg-porter-galaxy .stage { position: sticky; top: 0; overflow: hidden; width: 100%; }
 /* The page's night: sky gradient, three soft glows, and a static star layer. */
 .pg-porter-galaxy .world {

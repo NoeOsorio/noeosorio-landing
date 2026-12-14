@@ -435,7 +435,11 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
     wake()
     const i = sceneAt()
     if (i !== idx) goScene(i, false)
+    snap()
   }
+  // Snapping holds only through the four scenes. Past the closing scene the footer (taller than a phone's screen) scrolls freely;
+  // coming back up, snapping returns at the closing scene.
+  function snap() { document.documentElement.classList.toggle('pg-snap', scrollY <= top + (SCENES - 1) * step + 2) }
   addEventListener('scroll', onScroll, { passive: true, signal })
 
   // Resize and rotation. A new width or a big height change rebuilds everything at once; the small height changes of a phone's toolbar
@@ -547,7 +551,7 @@ export const mountGalaxy: Mount<ProjectData> = (root, { lang, first }, { reduce 
   }
 
   // Last, so nothing above can throw after this and leave mandatory snapping on the whole site.
-  document.documentElement.classList.add('pg-snap')
+  snap()
 
   return () => {
     disposed = true
